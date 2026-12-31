@@ -1,7 +1,9 @@
 import re
 import threading
 import time
+import zipfile
 from contextlib import contextmanager
+from io import BytesIO
 
 import httpx
 import pytest
@@ -52,6 +54,11 @@ def test_each_review_has_its_own_reel_unless_combined(web, recorded, studio, fak
     scenes = web.get(f"/api/projects/{recorded}/reels/all").json()["scenes"]
     assert [scene["text"] for scene in scenes] == [REVIEW["text"], "Tea"]
     assert scenes[0]["end"] == scenes[1]["start"]
+
+
+def test_nothing_to_download_before_the_video_is_made(web, recorded, studio):
+    path = f"/api/projects/{recorded}/reels/{only_reel(studio, recorded)}/download"
+    assert web.get(path).status_code == 400
 
 
 def test_hidden_names_are_nowhere_in_the_reel(web, recorded, studio):
@@ -156,6 +163,13 @@ def test_export_makes_a_video_and_a_picture_behind_a_password(recorded, studio, 
     report = ffmpeg("-i", str(video), "-f", "null", "-")
     assert "1080x1920" in report and "h264" in report and "aac" in report
     assert measure(video)[0] == pytest.approx(reel["seconds"], abs=0.1)
+
+    path = f"/api/projects/{recorded}/reels/{reel_id}"
+    web.patch(path, json={"caption": "Studená polievka"})
+    bundle = zipfile.ZipFile(BytesIO(web.get(f"{path}/download").content))
+    assert bundle.namelist() == [*reel["files"], "caption.txt", "alt-text.txt"]
+    assert bundle.read("caption.txt").decode() == "Studená polievka"
+    assert bundle.read(reel["files"][0]) == video.read_bytes()
 
     web.patch(f"/api/projects/{recorded}/posted", json={"reviews": [reel_id], "posted": True})
     assert studio.reel(recorded, reel_id)["current"]

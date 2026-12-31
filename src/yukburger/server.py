@@ -5,7 +5,7 @@ from typing import Annotated, Any
 
 from fastapi import Body, FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -154,6 +154,14 @@ def create_app(studio: Studio, password: str | None = None) -> FastAPI:
             edit.apply(project)
         return show(id, studio.load(id))
 
+    @app.delete("/api/projects/{id}")
+    def delete_project(id: str) -> None:
+        studio.delete(id)
+
+    @app.get("/api/projects/{id}/duplicates")
+    def duplicates(id: str) -> dict[str, list[dict]]:
+        return studio.duplicates(id)
+
     @app.patch("/api/projects/{id}/posted")
     def mark_posted(id: str, reviews: Annotated[list[str], Body()], posted: Annotated[bool, Body()]) -> dict:
         with studio.edit(id) as project:
@@ -285,6 +293,13 @@ def create_app(studio: Studio, password: str | None = None) -> FastAPI:
         # The browser that draws the video gets in with the same cookies as whoever asked for it.
         studio.export(id, reel_id, str(request.base_url).rstrip("/"), request.cookies)
         return studio.reel(id, reel_id)
+
+    @app.get("/api/projects/{id}/reels/{reel_id}/download")
+    def download(id: str, reel_id: str) -> StreamingResponse:
+        name, packed = studio.pack(id, reel_id)
+        headers = {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"}
+        chunks = iter(lambda: packed.read(1024 * 1024), b"")
+        return StreamingResponse(chunks, media_type="application/zip", headers=headers)
 
     @app.get("/api/progress")
     def progress() -> float:

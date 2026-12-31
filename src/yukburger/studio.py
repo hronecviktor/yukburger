@@ -4,14 +4,16 @@ import re
 import shutil
 import unicodedata
 import uuid
+import zipfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryFile
 from threading import Lock
-from typing import Any
+from typing import IO, Any
 
-from yukburger import reel
+from yukburger import duplicates, reel
 from yukburger.openrouter import OpenRouter
 from yukburger.project import Line, Project, Reply, Review, Screenshot, Speaker, Take, Text
 from yukburger.reading import image_type, read_reviews, trim
@@ -85,6 +87,37 @@ class Studio:
             (self.root / id).mkdir(parents=True)
             Project(name=name).save(self.root / id)
         return id
+
+    def delete(self, id: str) -> None:
+        """Delete a project with everything in it."""
+        folder = self.folder(id)
+        if not self.rendering.acquire(blocking=False):
+            raise ValueError("A video is being made. Wait until it is done.")
+        try:
+            with self.lock:
+                # Without this file it is no longer a project, even if deleting the rest should fail halfway.
+                (folder / "project.json").unlink()
+                shutil.rmtree(folder)
+        finally:
+            self.rendering.release()
+
+    def duplicates(self, id: str) -> dict[str, list[dict[str, Any]]]:
+        """For each review of a project that is somewhere else too: where, and whether it has been posted there."""
+        known = [
+            (other, project.name, number, review)
+            for other, project in self.projects()
+            for number, review in enumerate(project.reviews, 1)
+        ]
+        found = {}
+        for review in self.load(id).reviews:
+            places = [
+                {"project": other, "name": name, "number": number, "posted": copy.posted}
+                for other, name, number, copy in known
+                if copy.id != review.id and duplicates.same(review, copy)
+            ]
+            if places:
+                found[review.id] = sorted(places, key=lambda place: not place["posted"])
+        return found
 
     def add_screenshot(self, id: str, data: bytes) -> None:
         data = trim(data)
@@ -342,6 +375,22 @@ class Studio:
             for file in mark.read_text(encoding="utf-8").splitlines()[1:]:
                 (folder / "export" / file).unlink(missing_ok=True)
             mark.unlink()
+
+    def pack(self, id: str, reel_id: str) -> tuple[str, IO[bytes]]:
+        """The files of a reel and the texts to post with it, as one ZIP file with its name."""
+        reel = self.reel(id, reel_id)
+        if not reel["files"]:
+            raise ValueError("Make the video and post first.")
+        texts = {"caption.txt": reel["caption"], "alt-text.txt": "\n\n".join(reel["alt"])}
+        packed = TemporaryFile()  # noqa: SIM115, because it is sent after this
+        with zipfile.ZipFile(packed, "w") as bundle:  # not compressed, which videos and JPEGs are already
+            for file in reel["files"]:
+                bundle.write(self.exported(id, file), file)
+            for file, text in texts.items():
+                if text:
+                    bundle.writestr(file, text)
+        packed.seek(0)
+        return reel["files"][0].removesuffix("-reel.mp4") + ".zip", packed
 
     def _report(self, progress: float) -> None:
         self.progress = progress

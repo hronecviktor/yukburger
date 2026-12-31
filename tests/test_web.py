@@ -138,6 +138,37 @@ def test_posted_reviews_are_remembered_and_done_projects_go_last(web, fake):
     assert web.patch(f"/api/projects/{newer}/posted", json={"reviews": ["nope"], "posted": True}).status_code == 404
 
 
+def test_reviews_that_are_already_there_are_found(web, soup, fake):
+    long = "The soup was cold and the waiter was even colder than that"
+    fake.reviews["soup"] = [
+        REVIEW,  # the same again
+        REVIEW | {"text": "Lovely", "author": "Someone Else"},  # few words, by another person
+        REVIEW | {"text": long, "author": None},
+        REVIEW | {"text": "The soup was cold and the waiter was ev", "cut_off": True, "author": None},
+        REVIEW | {"text": "The soup was hot and the waiter was very friendly to us", "author": None},
+    ]
+    first = review_of(web, soup)["id"]
+    web.patch(f"/api/projects/{soup}/posted", json={"reviews": [first], "posted": True})
+    id = web.post("/api/projects", json={"name": "Later"}).json()["id"]
+    web.post(f"/api/projects/{id}/screenshots", content=PNG + b"soup")
+    same, other, whole, cut, hot = web.post(f"/api/projects/{id}/read").json()["reviews"]
+    found = web.get(f"/api/projects/{id}/duplicates").json()
+    assert found.keys() == {same["id"], whole["id"], cut["id"]}
+    assert found[same["id"]] == [{"project": soup, "name": "Soup", "number": 1, "posted": True}]
+    assert [place["number"] for place in found[whole["id"]]] == [4]
+
+
+def test_deleting_a_project_leaves_the_others(web, soup, studio):
+    other = web.post("/api/projects", json={"name": "Other"}).json()["id"]
+    assert web.delete(f"/api/projects/{soup}").is_success
+    assert [project["id"] for project in web.get("/api/projects").json()] == [other]
+    assert [folder.name for folder in studio.root.iterdir()] == [other]
+    assert web.delete(f"/api/projects/{soup}").status_code == 404
+    with studio.rendering:
+        assert web.delete(f"/api/projects/{other}").status_code == 400
+    assert web.get(f"/api/projects/{other}").is_success
+
+
 def test_projects_with_the_same_name_stay_apart(web):
     ids = {web.post("/api/projects", json={"name": "Šialená polievka"}).json()["id"] for _ in range(2)}
     assert ids == {"sialena-polievka", "sialena-polievka-2"}

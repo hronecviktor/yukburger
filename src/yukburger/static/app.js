@@ -128,7 +128,7 @@ async function run(button, label, work) {
       problem ??= error;
     }
   }
-  if (project?.id === id) draw();
+  if (project && project.id === id) draw();
   if (problem) say(problem.message);
 }
 
@@ -245,7 +245,11 @@ function projectCard(item) {
       el("strong", {}, item.name),
       el("span", { className: "soft small" }, item.reviews ? many(item.reviews, "review") : many(item.screenshots, "screenshot"))),
     posts.length ? whole.label : null,
-    posts.length > 1 ? el("details", { className: "small" }, count, ...each.map(({ label }) => label)) : null);
+    posts.length > 1 ? el("details", { className: "small" }, count, ...each.map(({ label }) => label)) : null,
+    el("div", {}, deleteButton(item.reviews ? `Delete with ${many(item.reviews, "review")}?` : "Really delete?", async () => {
+      await call("DELETE", `/projects/${item.id}`);
+      if (!place().id) await drawProjects();
+    })));
   const refresh = () => {
     const done = posts.filter((post) => post.posted).length;
     whole.input.checked = posts.length > 0 && done === posts.length;
@@ -372,6 +376,16 @@ function drawReviews() {
       el("a", { href: `#/${project.id}/screenshots` }, "Go to the screenshots"))];
   }
   const last = project.reviews.length - 1;
+  const notes = Object.fromEntries(project.reviews.map((review) => [review.id, el("div", { hidden: true })]));
+  call("GET", `/projects/${project.id}/duplicates`).then((found) => {
+    for (const [id, places] of Object.entries(found)) {
+      const texts = places.flatMap(({ project: other, name, number, posted }, index) => [
+        index ? ", " : "", el("a", { href: `#/${other}/reviews` }, other === project?.id ? `review ${number} here` : `${name}, review ${number}`),
+        posted ? " (posted)" : " (not posted yet)"]);
+      notes[id]?.replaceChildren(el("p", { className: "note" }, "You already have this review: ", ...texts, "."));
+      if (notes[id]) notes[id].hidden = false;
+    }
+  }).catch((error) => say(error.message));
   const cards = project.reviews.map((review, index) => {
     const path = `/reviews/${review.id}`;
     const id = `r-${review.id}`;
@@ -408,7 +422,7 @@ function drawReviews() {
         el("button", { className: "small", disabled: index === last, onclick: move(index + 1), "aria-label": `Move review ${index + 1} down` }, "Down")));
     card.append(
       el("a", { href: shotUrl(review.screenshot), target: "_blank" }, el("img", { src: shotUrl(review.screenshot), alt: `Screenshot of review ${index + 1}` })),
-      el("div", { className: "parts" }, head, parts));
+      el("div", { className: "parts" }, head, notes[review.id], parts));
     return card;
   });
   return [
@@ -808,6 +822,8 @@ function exportPanel(reel, data) {
   const one = el("button", { className: "main", onclick: () => make(one, [reel]) }, data.files.length ? "Make it again" : "Make the video and post");
   const every = el("button", { className: "paid", onclick: () => make(every, todo) },
     todo.length < all.length ? `Make the ${todo.length} not posted yet` : `Make all ${all.length}`);
+  const download = el("button", { onclick: () => run(download, "Packing…", async () =>
+    el("a", { href: `/api${reelPath(reel.id)}/download`, download: "" }).click()) }, "Download all with the caption");
   return el("section", { className: "stack" },
     el("h2", {}, "Files"),
     data.files.length && !data.current ? el("p", { className: "note" }, "Something has changed since these were made.") : null,
@@ -815,6 +831,7 @@ function exportPanel(reel, data) {
       ? el("ul", { className: "files" }, ...data.files.map((file) =>
           el("li", {}, el("a", { href: `/api/projects/${project.id}/exports/${file}`, download: file }, file))))
       : el("p", { className: "soft small" }, "An MP4 for the reel, and JPEGs for its cover and the post."),
+    data.files.length ? download : null,
     el("div", { className: "row" }, one, todo.length > 1 ? every : null),
     postedSwitch(reel));
 }
