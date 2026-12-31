@@ -46,6 +46,19 @@ function many(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+// A small delete button that has to be pressed twice.
+function deleteButton(question, work) {
+  const button = el("button", { className: "small", onclick: () => {
+    if (button.dataset.sure) {
+      run(button, "Deleting…", work);
+      return;
+    }
+    button.dataset.sure = "yes";
+    button.textContent = question;
+  } }, "Delete");
+  return button;
+}
+
 function capital(word) {
   return word[0].toUpperCase() + word.slice(1);
 }
@@ -250,10 +263,8 @@ function drawScreenshots() {
         el("a", { href: shotUrl(shot.file), target: "_blank" }, el("img", { src: shotUrl(shot.file), alt: "Screenshot" })),
         el("div", { className: "row between small" },
           el("span", { className: "soft" }, shot.read ? many(found(shot.file), "review") : "Not read yet"),
-          found(shot.file) ? null : el("button", {
-            className: "small",
-            onclick: (event) => run(event.target, "Removing…", () => call("DELETE", `/projects/${project.id}/screenshots/${shot.file}`)),
-          }, "Remove"))))),
+          deleteButton(found(shot.file) ? `Delete with ${many(found(shot.file), "review")}?` : "Really delete?",
+            () => call("DELETE", `/projects/${project.id}/screenshots/${shot.file}`)))))),
     el("div", { className: "bar" },
       el("p", {}, unread ? `${many(unread, "screenshot")} to read.` : project.screenshots.length ? "All screenshots are read." : "Add a screenshot to begin."),
       unread || !project.reviews.length ? read : el("button", { className: "main", onclick: () => go(project.id, "reviews") }, "Go to the reviews")),
@@ -551,15 +562,6 @@ function recordPath({ review, speaker }) {
 
 function takeRow(line, take, number, path, group) {
   const seconds = take.words.length ? `${take.words.at(-1).end.toFixed(1)} s` : "";
-  const remove = el("button", { className: "small", onclick: () => {
-    if (!remove.dataset.sure) {
-      remove.dataset.sure = "yes";
-      remove.textContent = "Really delete?";
-      return;
-    }
-    if (playlist[0] === take.file) stop();
-    run(remove, "Deleting…", () => call("DELETE", `/projects/${project.id}/takes/${take.file}`));
-  } }, "Delete");
   const older = take.speech !== line.speech;
   return el("li", { className: "take", "data-file": take.file },
     el("button", { className: "small", "data-play": take.file, onclick: () => (playlist[0] === take.file ? stop() : play([take.file])) }, "Play"),
@@ -570,7 +572,10 @@ function takeRow(line, take, number, path, group) {
       }),
       el("span", {}, `Take ${number}, ${capital(take.voice)}`)),
     el("span", { className: "soft small" }, seconds, older ? " · earlier wording" : ""),
-    remove);
+    deleteButton("Really delete?", () => {
+      if (playlist[0] === take.file) stop();
+      return call("DELETE", `/projects/${project.id}/takes/${take.file}`);
+    }));
 }
 
 function voiceCard(entry) {

@@ -86,14 +86,16 @@ class Studio:
             (self.folder(id) / file).write_bytes(data)
             project.screenshots.append(Screenshot(file=file))
 
-    def remove_screenshot(self, id: str, file: str) -> None:
+    def delete_screenshot(self, id: str, file: str) -> None:
+        """Delete a screenshot with the reviews read from it and their recordings."""
         with self.edit(id) as project:
-            if any(review.screenshot == file for review in project.reviews):
-                raise ValueError("This screenshot has reviews. Leave them out of the script instead.")
             if file not in [screenshot.file for screenshot in project.screenshots]:
                 raise LookupError(f"There is no screenshot {file}.")
+            gone = [review for review in project.reviews if review.screenshot == file]
             project.screenshots = [screenshot for screenshot in project.screenshots if screenshot.file != file]
-            (self.folder(id) / file).unlink(missing_ok=True)
+            project.reviews = [review for review in project.reviews if review.screenshot != file]
+            for name in [file, *(take.file for review in gone for line in review.lines() for take in line.takes)]:
+                (self.folder(id) / name).unlink(missing_ok=True)
 
     def read(self, id: str) -> None:
         """Read the reviews in every screenshot that hasn't been read yet."""
@@ -212,7 +214,7 @@ class Studio:
     @staticmethod
     def _line_of_take(project: Project, file: str) -> Line:
         for review in project.reviews:
-            for line in (review.intro, review.line, review.reply and review.reply.line):
-                if line and any(take.file == file for take in line.takes):
+            for line in review.lines():
+                if any(take.file == file for take in line.takes):
                     return line
         raise LookupError(f"There is no recording {file}.")

@@ -97,10 +97,20 @@ def test_moving_a_review_takes_its_line_along(web, fake):
     assert moved[0]["line"] == second["line"]
 
 
-def test_screenshot_with_reviews_can_not_be_removed(web, soup):
-    file = web.get(f"/api/projects/{soup}").json()["screenshots"][0]["file"]
-    assert web.get(f"/api/projects/{soup}/screenshots/{file}").content == PNG + b"soup"
-    assert web.delete(f"/api/projects/{soup}/screenshots/{file}").status_code == 400
+def test_deleting_a_screenshot_takes_its_reviews_and_recordings(web, soup, studio, fake):
+    fake.reviews["tea"] = [REVIEW | {"text": "Tea was fine"}]
+    web.post(f"/api/projects/{soup}/screenshots", content=PNG + b"tea")
+    web.post(f"/api/projects/{soup}/read")
+    web.post(f"/api/projects/{soup}/script")
+    cli.speak(studio, soup, None, None)
+    first, second = studio.load(soup).screenshots
+    assert web.get(f"/api/projects/{soup}/screenshots/{first.file}").content == PNG + b"soup"
+
+    project = web.delete(f"/api/projects/{soup}/screenshots/{first.file}").json()
+    assert [review["text"] for review in project["reviews"]] == ["Tea was fine"]
+    kept = [take.file for line in studio.load(soup).reviews[0].lines() for take in line.takes]
+    left = {file.name for file in studio.folder(soup).iterdir()}
+    assert left == {"project.json", second.file, *kept}
 
 
 def test_projects_with_the_same_name_stay_apart(web):

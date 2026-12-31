@@ -98,6 +98,10 @@ class Review(ReadReview):
     intro: Line | None = None
     line: Line | None = None
 
+    def lines(self) -> list[Line]:
+        """Every line there is for this review, heard or not."""
+        return [line for line in (self.intro, self.line, self.reply and self.reply.line) if line]
+
 
 class Screenshot(BaseModel):
     file: str

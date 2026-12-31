@@ -147,8 +147,8 @@ def create_app(studio: Studio) -> FastAPI:
         return FileResponse(studio.folder(id) / file)
 
     @app.delete("/api/projects/{id}/screenshots/{file}")
-    def remove_screenshot(id: str, file: str) -> dict:
-        studio.remove_screenshot(id, file)
+    def delete_screenshot(id: str, file: str) -> dict:
+        studio.delete_screenshot(id, file)
         return show(id, studio.load(id))
 
     @app.post("/api/projects/{id}/read")
