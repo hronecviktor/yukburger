@@ -1,0 +1,190 @@
+"""The web page's side of the server. It is for one person on their own computer, so there is no login."""
+
+from pathlib import Path
+from typing import Annotated, Any
+
+from fastapi import Body, FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from yukburger.openrouter import OpenRouterError
+from yukburger.project import Project, Sentiment, Speaker, Text
+from yukburger.script import VOICES, only_directed
+from yukburger.studio import Studio, outdated
+
+STATIC = Path(__file__).parent / "static"
+LARGEST_IMAGE = 10 * 1024 * 1024
+
+
+class Edit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    def apply(self, target: BaseModel) -> None:
+        for field in self.model_fields_set:
+            setattr(target, field, getattr(self, field))
+
+
+class ProjectEdit(Edit):
+    name: str = ""
+    narrator: bool = False
+
+
+class TextEdit(Edit):
+    text: str = ""
+    language: str = ""
+    sentiment: Sentiment = "neutral"
+    include: bool = True
+
+
+class ReviewEdit(TextEdit):
+    place: str | None = None
+    author: str | None = None
+    stars: int | None = None
+    age: str | None = None
+
+
+class LineEdit(Edit):
+    voice: str = ""
+    speech: str = ""
+
+
+def show(id: str, project: Project) -> dict[str, Any]:
+    """The project as the page needs it, with what each step still has to do."""
+    body = project.model_dump()
+    for review, shown in zip(project.reviews, body["reviews"], strict=True):
+        parts: list[tuple[Text | None, dict | None]] = [(review, shown), (review.reply, shown["reply"])]
+        for text, part in parts:
+            if text is not None:
+                part["outdated"] = outdated(text)
+                part["reworded"] = bool(text.line) and not only_directed(text.text, text.line.speech)
+    return body | {"id": id}
+
+
+def create_app(studio: Studio) -> FastAPI:
+    app = FastAPI(title="yukburger")
+    # Without these two checks, any website open in the same browser could reach this server and spend money with it.
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+
+    @app.middleware("http")
+    async def same_origin(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if origin and origin != f"http://{request.headers.get('host')}":
+            return JSONResponse({"detail": "Requests from other websites are not allowed."}, 403)
+        return await call_next(request)
+
+    @app.exception_handler(LookupError)
+    async def missing(request: Request, error: LookupError):
+        return JSONResponse({"detail": str(error)}, 404)
+
+    @app.exception_handler(ValueError)
+    async def refused(request: Request, error: ValueError):
+        return JSONResponse({"detail": str(error)}, 400)
+
+    @app.exception_handler(OpenRouterError)
+    async def failed(request: Request, error: OpenRouterError):
+        return JSONResponse({"detail": str(error)}, 502)
+
+    @app.get("/api/voices")
+    def voices() -> list[str]:
+        return VOICES
+
+    @app.get("/api/projects")
+    def projects() -> list[dict]:
+        return [
+            {
+                "id": id,
+                "name": project.name,
+                "screenshots": len(project.screenshots),
+                "reviews": len(project.reviews),
+                "cover": project.screenshots[0].file if project.screenshots else None,
+            }
+            for id, project in studio.projects()
+        ]
+
+    @app.post("/api/projects")
+    def create(name: Annotated[str, Body(embed=True)] = "") -> dict:
+        id = studio.create(name)
+        return show(id, studio.load(id))
+
+    @app.get("/api/projects/{id}")
+    def project(id: str) -> dict:
+        return show(id, studio.load(id))
+
+    @app.patch("/api/projects/{id}")
+    def edit_project(id: str, edit: ProjectEdit) -> dict:
+        with studio.edit(id) as project:
+            edit.apply(project)
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/screenshots")
+    async def add_screenshot(id: str, request: Request) -> dict:
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > LARGEST_IMAGE:
+                raise ValueError("The screenshot is larger than 10 MB.")
+        await run_in_threadpool(studio.add_screenshot, id, bytes(data))
+        return show(id, studio.load(id))
+
+    @app.get("/api/projects/{id}/screenshots/{file}")
+    def screenshot(id: str, file: str) -> FileResponse:
+        if file not in [screenshot.file for screenshot in studio.load(id).screenshots]:
+            raise LookupError(f"There is no screenshot {file}.")
+        return FileResponse(studio.folder(id) / file)
+
+    @app.delete("/api/projects/{id}/screenshots/{file}")
+    def remove_screenshot(id: str, file: str) -> dict:
+        studio.remove_screenshot(id, file)
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/read")
+    def read(id: str) -> dict:
+        studio.read(id)
+        return show(id, studio.load(id))
+
+    @app.patch("/api/projects/{id}/reviews/{review_id}")
+    def edit_review(id: str, review_id: str, edit: ReviewEdit) -> dict:
+        with studio.edit(id) as project:
+            edit.apply(project.review(review_id))
+        return show(id, studio.load(id))
+
+    @app.patch("/api/projects/{id}/reviews/{review_id}/reply")
+    def edit_reply(id: str, review_id: str, edit: TextEdit) -> dict:
+        with studio.edit(id) as project:
+            reply = project.review(review_id).reply
+            if reply is None:
+                raise LookupError("This review has no reply.")
+            edit.apply(reply)
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/reviews/{review_id}/move")
+    def move(id: str, review_id: str, to: Annotated[int, Body(embed=True)]) -> dict:
+        with studio.edit(id) as project:
+            review = project.review(review_id)
+            project.reviews.remove(review)
+            project.reviews.insert(max(0, to), review)
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/script")
+    def write(id: str) -> dict:
+        studio.write(id)
+        return show(id, studio.load(id))
+
+    @app.patch("/api/projects/{id}/lines/{review_id}/{speaker}")
+    def edit_line(id: str, review_id: str, speaker: Speaker, edit: LineEdit) -> dict:
+        if "voice" in edit.model_fields_set and edit.voice not in VOICES:
+            raise ValueError(f"There is no voice {edit.voice}.")
+        with studio.edit(id) as project:
+            edit.apply(studio.line(project, review_id, speaker))
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/lines/{review_id}/{speaker}/rewrite")
+    def rewrite(id: str, review_id: str, speaker: Speaker) -> dict:
+        studio.rewrite(id, review_id, speaker)
+        return show(id, studio.load(id))
+
+    app.mount("/", StaticFiles(directory=STATIC, html=True))
+    return app

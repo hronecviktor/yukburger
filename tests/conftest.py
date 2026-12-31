@@ -1,0 +1,88 @@
+import base64
+import json
+from io import BytesIO
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from yukburger.openrouter import OpenRouter
+from yukburger.server import create_app
+from yukburger.studio import Studio
+
+
+def picture(size=(4, 4), color="white", kind="png") -> bytes:
+    data = BytesIO()
+    Image.new("RGB", size, color).save(data, kind)
+    return data.getvalue()
+
+
+PNG = picture()  # tests write the name of a fake review after it, which image readers ignore
+REPLY = {"text": "It was gazpacho.", "language": "en", "sentiment": "negative", "cut_off": False}
+REVIEW = {
+    "place": "Test Kitchen",
+    "author": "Test Eater",
+    "stars": 1,
+    "age": "2 months ago",
+    "text": "Soup was cold. The waiter was colder 🥶",
+    "language": "en",
+    "sentiment": "negative",
+    "cut_off": False,
+    "translated_from": None,
+    "reply": REPLY,
+}
+
+
+class FakeOpenRouter:
+    """Reads the review that the screenshot's bytes name, and directs every line with the tag in `tag`."""
+
+    def __init__(self):
+        self.reviews = {"soup": [REVIEW]}
+        self.tag = "[sighs] "
+        self.rewrite = None  # a function that changes the words, as a disobedient model would
+        self.asked = []
+        self.spoken = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if request.url.path.endswith("/audio/speech"):
+            self.spoken.append(body)
+            timings = [{"text": "Soup", "start": 0.1, "end": 0.4}]
+            return httpx.Response(200, json={"audio": base64.b64encode(b"mp3").decode(), "words": timings})
+        content = body["messages"][1]["content"]
+        if isinstance(content, list):
+            image = base64.b64decode(content[1]["image_url"]["url"].partition(",")[2]).removeprefix(PNG).decode()
+            if image not in self.reviews:
+                return httpx.Response(200, json={"error": {"message": f"Can't read {image}"}})
+            answer = {"reviews": self.reviews[image]}
+        else:
+            lines = json.loads(content)
+            self.asked.append(lines)
+            texts = [line.get("text", "One star.") for line in lines]
+            answer = {"lines": [self.tag + (self.rewrite(text) if self.rewrite else text) for text in texts]}
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+
+
+@pytest.fixture
+def fake():
+    return FakeOpenRouter()
+
+
+@pytest.fixture
+def studio(tmp_path, fake):
+    return Studio(tmp_path / "projects", OpenRouter("key", transport=httpx.MockTransport(fake)))
+
+
+@pytest.fixture
+def web(studio):
+    return TestClient(create_app(studio), base_url="http://localhost")
+
+
+@pytest.fixture
+def soup(web):
+    """A project with one review and its reply, read but without a script."""
+    id = web.post("/api/projects", json={"name": "Soup"}).json()["id"]
+    web.post(f"/api/projects/{id}/screenshots", content=PNG + b"soup")
+    web.post(f"/api/projects/{id}/read")
+    return id

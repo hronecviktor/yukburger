@@ -1,13 +1,14 @@
 """Reads the reviews out of a screenshot."""
 
 import base64
-import mimetypes
+from io import BytesIO
 from pathlib import Path
 
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict
 
 from yukburger.openrouter import OpenRouter
-from yukburger.project import Review
+from yukburger.project import ReadReview
 
 SYSTEM = """\
 You read screenshots of Google Maps reviews. Return every review in the screenshot, from top to bottom.
@@ -31,19 +32,45 @@ You read screenshots of Google Maps reviews. Return every review in the screensh
 """
 
 
-class Screenshot(BaseModel):
+class Reading(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    reviews: list[Review]
+    reviews: list[ReadReview]
 
 
-def read_reviews(api: OpenRouter, model: str, image: Path) -> list[Review]:
-    kind = mimetypes.guess_type(image.name)[0]
-    if kind not in {"image/png", "image/jpeg", "image/webp"}:
-        raise ValueError(f"{image} is not a PNG, JPEG or WebP image")
-    data = base64.b64encode(image.read_bytes()).decode()
+def image_type(data: bytes) -> str:
+    """The type of an image by its content, because the names of downloaded pictures often lie."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    raise ValueError("Only PNG, JPEG and WebP images can be read.")
+
+
+def trim(data: bytes) -> bytes:
+    """The image without the black bars that phones and galleries put around a cropped screenshot."""
+    kind = image_type(data)
+    try:
+        image = Image.open(BytesIO(data))
+        # Almost black counts as black because of JPEG noise. The background of Google's dark mode is lighter.
+        box = image.convert("L").point(lambda light: 255 if light > 10 else 0).getbbox()
+    except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as error:
+        raise ValueError("This image is damaged or far too large.") from error
+    if box is None or box == (0, 0, *image.size):
+        return data
+    trimmed = BytesIO()
+    image.crop(box).save(trimmed, kind, **({} if kind == "png" else {"quality": 95}))
+    return trimmed.getvalue()
+
+
+def read_reviews(api: OpenRouter, model: str, image: Path) -> list[ReadReview]:
+    raw = image.read_bytes()
+    kind = f"image/{image_type(raw)}"
+    data = base64.b64encode(raw).decode()
     content = [
         {"type": "text", "text": "Read the reviews in this screenshot."},
         {"type": "image_url", "image_url": {"url": f"data:{kind};base64,{data}"}},
     ]
-    return api.ask(model, SYSTEM, content, Screenshot).reviews
+    return api.ask(model, SYSTEM, content, Reading).reviews

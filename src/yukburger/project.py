@@ -1,37 +1,14 @@
-"""What a project knows: the reviews read from its screenshots, and the lines to be spoken."""
+"""What a project knows: its screenshots, the reviews read from them, and the line spoken for each text."""
 
+import os
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 Sentiment = Literal["positive", "mixed", "neutral", "negative"]
-
-
-class Reply(BaseModel):
-    """The owner's answer to a review."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    text: str
-    language: str
-    sentiment: Sentiment
-    cut_off: bool
-
-
-class Review(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    place: str | None
-    author: str | None
-    stars: int | None
-    age: str | None
-    text: str
-    language: str
-    sentiment: Sentiment
-    cut_off: bool
-    translated_from: str | None
-    reply: Reply | None
+Speaker = Literal["narrator", "reviewer", "owner"]
 
 
 class Word(BaseModel):
@@ -50,11 +27,11 @@ class Take(BaseModel):
 
 
 class Line(BaseModel):
-    review: int
-    speaker: Literal["reviewer", "owner"]
-    voice: str
-    language: str
+    """What is said for a text. `text` is the wording it was written for, to notice when that has changed since."""
+
     text: str
+    language: str
+    voice: str
     speech: str
     takes: list[Take] = Field(default_factory=list)
 
@@ -64,14 +41,79 @@ class Line(BaseModel):
         return any(take.speech == self.speech and take.voice == self.voice for take in self.takes)
 
 
+class Text(BaseModel):
+    """A text as it stands in the screenshot. These fields are what the reading model fills in."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str
+    language: str
+    sentiment: Sentiment
+    cut_off: bool
+
+
+class ReadReview(Text):
+    place: str | None
+    author: str | None
+    stars: int | None
+    age: str | None
+    translated_from: str | None
+    reply: Text | None
+
+
+class Reply(Text):
+    include: bool = True
+    line: Line | None = None
+
+
+class Review(ReadReview):
+    id: str
+    screenshot: str
+    include: bool = True
+    reply: Reply | None
+    intro: Line | None = None
+    line: Line | None = None
+
+
+class Screenshot(BaseModel):
+    file: str
+    read: bool = False
+
+
 class Project(BaseModel):
-    reviews: list[Review]
-    lines: list[Line]
+    name: str
+    narrator: bool = False
+    screenshots: list[Screenshot] = Field(default_factory=list)
+    reviews: list[Review] = Field(default_factory=list)
 
     @classmethod
     def load(cls, folder: Path) -> Project:
         return cls.model_validate_json((folder / "project.json").read_text(encoding="utf-8"))
 
     def save(self, folder: Path) -> None:
-        folder.mkdir(parents=True, exist_ok=True)
-        (folder / "project.json").write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        # Written next to it and then moved, so that a crash halfway can't damage the project.
+        draft = folder / "project.json.tmp"
+        draft.write_text(self.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        os.replace(draft, folder / "project.json")
+
+    def review(self, id: str) -> Review:
+        for review in self.reviews:
+            if review.id == id:
+                return review
+        raise LookupError(f"There is no review {id}.")
+
+    def texts(self) -> Iterator[tuple[Review, Speaker, Text]]:
+        """Every text that is read aloud, in order, without the narrator's."""
+        for review in self.reviews:
+            if review.include:
+                yield review, "reviewer", review
+                if review.reply and review.reply.include:
+                    yield review, "owner", review.reply
+
+    def lines(self) -> Iterator[tuple[Review, Speaker, Line]]:
+        """Every line that is heard, in order."""
+        for review, speaker, text in self.texts():
+            if speaker == "reviewer" and self.narrator and review.intro:
+                yield review, "narrator", review.intro
+            if text.line:
+                yield review, speaker, text.line

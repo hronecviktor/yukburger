@@ -1,0 +1,475 @@
+// The page: a list of projects, and three steps for each. Texts from reviews only ever reach the page as text,
+// never as HTML.
+
+const top_ = document.getElementById("top");
+const page = document.getElementById("page");
+const message = document.getElementById("message");
+
+const STEPS = { screenshots: "Screenshots", reviews: "Reviews", script: "Script" };
+const TAGS = ["deadpan", "sighs", "sarcastic", "annoyed", "excited", "whispers", "laughs", "icy", "furious", "short pause", "long pause"];
+const SENTIMENTS = ["positive", "mixed", "neutral", "negative"];
+const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
+
+let project = null; // the open project, as the server last sent it
+let voices = [];
+let refreshers = []; // update the notes on the page after a save, without redrawing what is being edited
+let busy = false;
+
+// ---- Building blocks
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === false) continue;
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key in node && key !== "list") node[key] = value;
+    else node.setAttribute(key, value === true ? "" : value);
+  }
+  node.append(...children.filter((child) => child !== null && child !== undefined));
+  return node;
+}
+
+function say(text) {
+  message.replaceChildren(el("span", {}, text), el("button", { onclick: () => (message.hidden = true) }, "Close"));
+  message.hidden = false;
+}
+
+function languageName(code) {
+  try {
+    return languageNames.of(code) ?? "unknown";
+  } catch {
+    return "unknown";
+  }
+}
+
+function many(count, noun) {
+  return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+// ---- Talking to the server
+
+async function call(method, path, body) {
+  const image = body instanceof Blob;
+  let response;
+  try {
+    response = await fetch(`/api${path}`, {
+      method,
+      headers: body === undefined ? {} : { "Content-Type": image ? body.type || "application/octet-stream" : "application/json" },
+      body: body === undefined || image ? body : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("The yukburger server isn't answering. Is it still running?");
+  }
+  const answer = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(typeof answer.detail === "string" ? answer.detail : `The server refused this (${response.status}).`);
+  }
+  return answer;
+}
+
+// Saves go out one after the other, so that a slow one can't overwrite a later one.
+let saves = Promise.resolve();
+
+function save(path, body) {
+  saves = saves
+    .then(() => call("PATCH", `/projects/${project.id}${path}`, body))
+    .then((answer) => {
+      if (answer.id !== project?.id) return;
+      project = answer;
+      refreshers.forEach((refresh) => refresh());
+    })
+    .catch((error) => say(`Not saved: ${error.message}`));
+  return saves;
+}
+
+// Runs something slow, with its button showing what is going on, and redraws the page afterwards.
+async function run(button, label, work) {
+  if (busy) return;
+  busy = true;
+  const before = button.textContent;
+  button.textContent = label;
+  document.querySelectorAll("button.main, button.paid").forEach((other) => (other.disabled = true));
+  message.hidden = true;
+  const id = project?.id;
+  let problem = null;
+  try {
+    await saves;
+    await work();
+  } catch (error) {
+    problem = error;
+  }
+  busy = false;
+  button.textContent = before;
+  // Leaving the field that is being edited saves it, before the redraw replaces it.
+  document.activeElement?.blur();
+  await saves;
+  if (id && project?.id === id) {
+    try {
+      project = await call("GET", `/projects/${id}`);
+    } catch (error) {
+      problem ??= error;
+    }
+  }
+  if (project?.id === id) draw();
+  if (problem) say(problem.message);
+}
+
+// ---- Getting around: #/ is the list, #/<project>/<step> a step
+
+function place() {
+  const [, id, step] = location.hash.split("/");
+  return { id: id || null, step: step in STEPS ? step : "screenshots" };
+}
+
+function go(id, step) {
+  const hash = `#/${id}/${step}`;
+  if (location.hash === hash) draw();
+  else location.hash = hash;
+}
+
+async function open() {
+  document.activeElement?.blur();
+  await saves;
+  const { id } = place();
+  try {
+    if (!id) {
+      project = null;
+      await drawProjects();
+      return;
+    }
+    if (project?.id !== id) project = await call("GET", `/projects/${id}`);
+    draw();
+  } catch (error) {
+    project = null;
+    drawTop();
+    page.replaceChildren(el("p", {}, "This project can't be opened. ", el("a", { href: "#/" }, "Back to all projects")));
+    say(error.message);
+  }
+  window.scrollTo(0, 0);
+}
+
+function drawTop() {
+  const { step } = place();
+  const parts = [el("a", { className: "brand", href: "#/" }, "yukburger")];
+  if (project) {
+    parts.push(
+      el("input", {
+        type: "text", id: "project-name", className: "name", value: project.name, "aria-label": "Project name",
+        onchange: (event) => save("", { name: event.target.value.trim() || "Untitled" }),
+      }),
+      el("nav", { "aria-label": "Steps" }, ...Object.entries(STEPS).map(([key, name]) =>
+        el("a", { href: `#/${project.id}/${key}`, "aria-current": key === step && "step" }, name))),
+    );
+  }
+  top_.replaceChildren(...parts);
+  document.title = project ? `${project.name} · yukburger` : "yukburger";
+}
+
+function draw() {
+  refreshers = [];
+  drawTop();
+  page.replaceChildren(...{ screenshots: drawScreenshots, reviews: drawReviews, script: drawScript }[place().step]());
+}
+
+// ---- Projects
+
+function dropZone(title, onfiles) {
+  const input = el("input", { type: "file", id: "files", accept: "image/png,image/jpeg,image/webp", multiple: true, hidden: true });
+  const button = el("button", { className: "main", onclick: () => input.click() }, "Choose screenshots");
+  const zone = el("div", { className: "drop" }, el("h2", {}, title), button, input,
+    el("p", { className: "soft small" }, "Or drop them here, or paste one. PNG, JPEG or WebP, up to 10 MB each."));
+  const take = (files) => {
+    const images = [...files].filter((file) => file.type.startsWith("image/"));
+    if (images.length) onfiles(images, button);
+    else say("There are no images in there.");
+  };
+  zone.take = take;
+  input.addEventListener("change", () => take(input.files));
+  zone.addEventListener("dragover", (event) => { event.preventDefault(); zone.classList.add("over"); });
+  zone.addEventListener("dragleave", () => zone.classList.remove("over"));
+  zone.addEventListener("drop", (event) => { event.preventDefault(); zone.classList.remove("over"); take(event.dataTransfer.files); });
+  return zone;
+}
+
+document.addEventListener("paste", (event) => {
+  const zone = document.querySelector(".drop");
+  if (zone && event.clipboardData.files.length) zone.take(event.clipboardData.files);
+});
+
+async function upload(id, files) {
+  // One at a time, so that they stay in the order they were chosen.
+  for (const file of files) await call("POST", `/projects/${id}/screenshots`, file);
+}
+
+async function drawProjects() {
+  const all = await call("GET", "/projects");
+  drawTop();
+  page.replaceChildren(
+    dropZone("Start a new project", (files, button) => run(button, "Adding…", async () => {
+      const date = new Date().toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric" });
+      const { id } = await call("POST", "/projects", { name: `Reviews ${date}` });
+      go(id, "screenshots");
+      await upload(id, files);
+      project = await call("GET", `/projects/${id}`);
+      draw();
+    })),
+    ...(all.length ? [el("h1", {}, "Projects")] : []),
+    el("div", { className: "shots" }, ...all.map((item) =>
+      el("a", { className: "shot", href: `#/${item.id}/${item.reviews ? "script" : "screenshots"}` },
+        item.cover && el("img", { src: `/api/projects/${item.id}/screenshots/${item.cover}`, alt: "", loading: "lazy" }),
+        el("strong", {}, item.name),
+        el("span", { className: "soft small" }, item.reviews ? many(item.reviews, "review") : many(item.screenshots, "screenshot"))))),
+  );
+}
+
+// ---- Step 1: screenshots
+
+function shotUrl(file) {
+  return `/api/projects/${project.id}/screenshots/${file}`;
+}
+
+function drawScreenshots() {
+  const unread = project.screenshots.filter((shot) => !shot.read).length;
+  const found = (file) => project.reviews.filter((review) => review.screenshot === file).length;
+  const read = el("button", {
+    className: "main", disabled: !unread,
+    onclick: () => run(read, `Reading ${many(unread, "screenshot")}…`, async () => {
+      await call("POST", `/projects/${project.id}/read`);
+      go(project.id, "reviews");
+    }),
+  }, "Read the reviews");
+  return [
+    dropZone("Add screenshots", (files, button) => run(button, "Adding…", () => upload(project.id, files))),
+    el("div", { className: "shots" }, ...project.screenshots.map((shot) =>
+      el("div", { className: "shot" },
+        el("a", { href: shotUrl(shot.file), target: "_blank" }, el("img", { src: shotUrl(shot.file), alt: "Screenshot" })),
+        el("div", { className: "row between small" },
+          el("span", { className: "soft" }, shot.read ? many(found(shot.file), "review") : "Not read yet"),
+          found(shot.file) ? null : el("button", {
+            className: "small",
+            onclick: (event) => run(event.target, "Removing…", () => call("DELETE", `/projects/${project.id}/screenshots/${shot.file}`)),
+          }, "Remove"))))),
+    el("div", { className: "bar" },
+      el("p", {}, unread ? `${many(unread, "screenshot")} to read.` : project.screenshots.length ? "All screenshots are read." : "Add a screenshot to begin."),
+      unread || !project.reviews.length ? read : el("button", { className: "main", onclick: () => go(project.id, "reviews") }, "Go to the reviews")),
+  ];
+}
+
+// ---- Step 2: reviews
+
+function field(label, id, input) {
+  input.id = id;
+  return el("label", { htmlFor: id }, el("span", {}, label), input);
+}
+
+function note(show, text) {
+  const node = el("p", { className: "note" }, text);
+  const refresh = () => (node.hidden = !show());
+  refresh();
+  refreshers.push(refresh);
+  return node;
+}
+
+function current(id) {
+  return project.reviews.find((review) => review.id === id);
+}
+
+function speechBox(id, label, value, onchange) {
+  const paint = el("div", { className: "paint", "aria-hidden": "true" });
+  const area = el("textarea", { id, value, rows: 1, "aria-label": label, spellcheck: false });
+  const repaint = () => {
+    const pieces = area.value.split(/(\[[^[\]]*\])/);
+    paint.replaceChildren(...pieces.map((piece, index) => (index % 2 ? el("mark", {}, piece) : piece)), "​");
+  };
+  area.addEventListener("input", repaint);
+  area.addEventListener("change", () => onchange(area.value));
+  repaint();
+  return { box: el("div", { className: "speech" }, paint, area), area, repaint };
+}
+
+function textFields(text, id, path) {
+  const languageLabel = el("span", {}, `Language: ${languageName(text.language)}`);
+  const language = el("input", {
+    type: "text", id: `${id}-language`, value: text.language, maxLength: 3,
+    oninput: (event) => (languageLabel.textContent = `Language: ${languageName(event.target.value.trim())}`),
+    onchange: (event) => {
+      const code = event.target.value.trim().toLowerCase();
+      if (languageName(code) === "unknown") say(`"${code}" is not a language code. Use one such as en, sk or cs.`);
+      else save(path, { language: code });
+    },
+  });
+  return {
+    words: speechBox(`${id}-text`, "Text", text.text, (value) => save(path, { text: value })).box,
+    language: el("label", { htmlFor: language.id }, languageLabel, language),
+    sentiment: field("Sentiment", `${id}-sentiment`, el("select", { onchange: (event) => save(path, { sentiment: event.target.value }) },
+      ...SENTIMENTS.map((name) => el("option", { value: name, selected: name === text.sentiment }, name)))),
+  };
+}
+
+function includeBox(label, id, path, included, card) {
+  card.classList.toggle("out", !included);
+  return el("label", { className: "check", htmlFor: id },
+    el("input", {
+      type: "checkbox", id, checked: included,
+      onchange: (event) => { card.classList.toggle("out", !event.target.checked); save(path, { include: event.target.checked }); },
+    }), el("span", {}, label));
+}
+
+function drawReviews() {
+  if (!project.reviews.length) {
+    return [el("p", {}, project.screenshots.some((shot) => shot.read) ? "No reviews were found in the screenshots. " : "No screenshots have been read yet. ",
+      el("a", { href: `#/${project.id}/screenshots` }, "Go to the screenshots"))];
+  }
+  const last = project.reviews.length - 1;
+  const cards = project.reviews.map((review, index) => {
+    const path = `/reviews/${review.id}`;
+    const id = `r-${review.id}`;
+    const card = el("article", { className: "review", "aria-label": `Review ${index + 1}` });
+    const move = (to) => (event) => run(event.target, "Moving…", () => call("POST", `/projects/${project.id}${path}/move`, { to }));
+    const plain = (label, key) => field(label, `${id}-${key}`, el("input", {
+      type: "text", value: review[key] ?? "", onchange: (event) => save(path, { [key]: event.target.value.trim() || null }),
+    }));
+    const text = textFields(review, id, path);
+    const parts = el("div", { className: "parts" },
+      el("div", { className: "part" },
+        review.cut_off ? el("p", { className: "note" }, "The text is cut off in the screenshot. Complete it here if you know the rest.") : null,
+        review.translated_from ? el("p", { className: "soft small" }, `Translated by Google from ${languageName(review.translated_from)}. It is read as shown.`) : null,
+        text.words,
+        el("div", { className: "fields" },
+          field("Stars", `${id}-stars`, el("select", { onchange: (event) => save(path, { stars: Number(event.target.value) || null }) },
+            el("option", { value: "" }, "not shown"),
+            ...[1, 2, 3, 4, 5].map((count) => el("option", { value: count, selected: review.stars === count }, "★".repeat(count))))),
+          text.language, text.sentiment, plain("Name", "author"), plain("Place", "place"), plain("Age", "age"))));
+    if (review.reply) {
+      const reply = textFields(review.reply, `${id}-reply`, `${path}/reply`);
+      const part = el("div", { className: "part owner" });
+      part.append(
+        el("div", { className: "row between" }, el("h2", {}, "The owner's reply"),
+          includeBox("Read the reply", `${id}-reply-include`, `${path}/reply`, review.reply.include, part)),
+        ...(review.reply.cut_off ? [el("p", { className: "note" }, "The reply is cut off in the screenshot.")] : []),
+        reply.words, el("div", { className: "fields" }, reply.language, reply.sentiment));
+      parts.append(part);
+    }
+    const head = el("div", { className: "row between" },
+      includeBox(`Use review ${index + 1}`, `${id}-include`, path, review.include, card),
+      el("div", { className: "row" },
+        el("button", { className: "small", disabled: index === 0, onclick: move(index - 1), "aria-label": `Move review ${index + 1} up` }, "Up"),
+        el("button", { className: "small", disabled: index === last, onclick: move(index + 1), "aria-label": `Move review ${index + 1} down` }, "Down")));
+    card.append(
+      el("a", { href: shotUrl(review.screenshot), target: "_blank" }, el("img", { src: shotUrl(review.screenshot), alt: `Screenshot of review ${index + 1}` })),
+      el("div", { className: "parts" }, head, parts));
+    return card;
+  });
+  return [
+    ...cards,
+    el("div", { className: "bar" }, el("p", {}, "Changes are saved as you go."),
+      el("button", { className: "main", onclick: () => go(project.id, "script") }, "Go to the script")),
+  ];
+}
+
+// ---- Step 3: script
+
+function partOf(review, speaker) {
+  return speaker === "owner" ? review.reply : review;
+}
+
+function lineOf(review, speaker) {
+  return speaker === "narrator" ? review.intro : partOf(review, speaker).line;
+}
+
+// What "Write the script" still has to do.
+function unwritten() {
+  let count = 0;
+  for (const review of project.reviews.filter((review) => review.include)) {
+    if (review.outdated) count++;
+    if (review.reply?.include && review.reply.outdated) count++;
+    if (project.narrator && !review.intro) count++;
+  }
+  return count;
+}
+
+function lineCard(review, speaker) {
+  const names = { narrator: "Narrator", reviewer: review.author ?? "Reviewer", owner: "Owner" };
+  const line = lineOf(review, speaker);
+  const part = el("div", { className: `part ${speaker}` });
+  if (!line) {
+    const text = speaker === "narrator" ? "No intro yet." : partOf(review, speaker).outdated ? partOf(review, speaker).text : "Only stars, so there is nothing to say.";
+    part.append(el("h2", {}, names[speaker]), el("p", { className: "soft" }, text));
+    return part;
+  }
+  const id = `l-${review.id}-${speaker}`;
+  const path = `/lines/${review.id}/${speaker}`;
+  const speech = speechBox(`${id}-speech`, `What ${names[speaker]} says`, line.speech, (value) => save(path, { speech: value }));
+  const insert = (tag) => {
+    const { area } = speech;
+    area.focus();
+    area.setRangeText(`[${tag}] `, area.selectionStart, area.selectionEnd, "end");
+    speech.repaint();
+    save(path, { speech: area.value });
+  };
+  // Pressing a tag must not move the cursor out of the text.
+  const keepCursor = (event) => event.preventDefault();
+  const again = el("button", { className: "small paid", onclick: () => run(again, "Writing…", () => call("POST", `/projects/${project.id}${path}/rewrite`)) }, "Try other tags");
+  if (speaker === "narrator") again.textContent = "Write another";
+  const voice = el("select", { id: `${id}-voice`, "aria-label": `Voice of ${names[speaker]}`, onchange: (event) => save(path, { voice: event.target.value }) },
+    ...voices.map((name) => el("option", { value: name, selected: name === line.voice }, name[0].toUpperCase() + name.slice(1))));
+  voice.style.width = "auto";
+  part.append(
+    el("div", { className: "row between" },
+      el("div", { className: "row" }, el("h2", {}, names[speaker]), voice,
+        el("span", { className: "soft small" }, languageName(line.language))),
+      again),
+    speech.box,
+    el("div", { className: "tags" }, ...TAGS.map((tag) => el("button", { onmousedown: keepCursor, onclick: () => insert(tag) }, tag))));
+  if (speaker !== "narrator") {
+    const now = () => partOf(current(review.id) ?? review, speaker);
+    part.append(
+      note(() => now().outdated, "The review has changed since this was written. Write the script again to update it."),
+      note(() => !now().outdated && now().reworded, "This doesn't say the same words as the review. That's fine if you meant it."));
+  }
+  return part;
+}
+
+function drawScript() {
+  const used = project.reviews.filter((review) => review.include);
+  if (!used.length) {
+    return [el("p", {}, "There are no reviews to read aloud yet. ", el("a", { href: `#/${project.id}/reviews` }, "Go to the reviews"))];
+  }
+  const status = el("p", {});
+  const write = el("button", {
+    className: "main",
+    onclick: () => run(write, `Writing ${many(unwritten(), "line")}…`, () => call("POST", `/projects/${project.id}/script`)),
+  }, "Write the script");
+  const refresh = () => {
+    const count = unwritten();
+    status.textContent = count ? `${many(count, "line")} to write.` : "The script is ready.";
+    write.disabled = busy || !count;
+  };
+  refresh();
+  refreshers.push(refresh);
+  return [
+    el("label", { className: "check", htmlFor: "narrator" },
+      el("input", {
+        type: "checkbox", id: "narrator", checked: project.narrator,
+        onchange: (event) => save("", { narrator: event.target.checked }).then(draw),
+      }),
+      el("span", {}, "A narrator introduces each review")),
+    ...used.map((review) => {
+      const speakers = [project.narrator && "narrator", "reviewer", review.reply?.include && "owner"].filter(Boolean);
+      return el("article", { className: "review" },
+        el("a", { href: shotUrl(review.screenshot), target: "_blank" }, el("img", { src: shotUrl(review.screenshot), alt: "Screenshot of the review" })),
+        el("div", { className: "parts" }, ...speakers.map((speaker) => lineCard(review, speaker))));
+    }),
+    el("div", { className: "bar" }, status, write),
+  ];
+}
+
+// ---- Start
+
+window.addEventListener("hashchange", open);
+try {
+  voices = await call("GET", "/voices");
+  await open();
+} catch (error) {
+  say(error.message);
+}

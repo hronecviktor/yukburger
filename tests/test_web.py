@@ -1,0 +1,133 @@
+import pytest
+from conftest import PNG, REPLY, REVIEW
+
+from yukburger import cli
+
+
+def review_of(web, id, number=0):
+    return web.get(f"/api/projects/{id}").json()["reviews"][number]
+
+
+def test_from_screenshot_to_script(web, soup):
+    review = review_of(web, soup)
+    assert (review["text"], review["reply"]["text"]) == (REVIEW["text"], REPLY["text"])
+    assert review["outdated"] and review["reply"]["outdated"]
+
+    review = web.post(f"/api/projects/{soup}/script").json()["reviews"][0]
+    assert review["line"]["speech"] == "[sighs] " + REVIEW["text"]
+    assert review["line"]["voice"] != review["reply"]["line"]["voice"]
+    assert not review["outdated"] and not review["reply"]["outdated"]
+
+
+def test_only_missing_or_outdated_lines_are_written_again(web, soup, fake):
+    web.post(f"/api/projects/{soup}/script")
+    web.post(f"/api/projects/{soup}/script")
+    assert len(fake.asked) == 1
+
+    review = review_of(web, soup)
+    line = f"/api/projects/{soup}/lines/{review['id']}"
+    web.patch(f"{line}/reviewer", json={"speech": "[icy] My own version."})
+    edited = web.patch(f"/api/projects/{soup}/reviews/{review['id']}/reply", json={"text": "It was gazpacho!!!"})
+    assert edited.json()["reviews"][0]["reply"]["outdated"]
+
+    after = web.post(f"/api/projects/{soup}/script").json()["reviews"][0]
+    assert [asked["text"] for asked in fake.asked[1]] == ["It was gazpacho!!!"]
+    assert after["line"]["speech"] == "[icy] My own version."
+    assert after["reworded"]
+
+
+def test_model_can_not_change_the_words(web, soup, fake):
+    fake.rewrite = lambda text: text.replace("Soup", "The soup")
+    review = web.post(f"/api/projects/{soup}/script").json()["reviews"][0]
+    assert review["line"]["speech"] == REVIEW["text"]
+    assert review["reply"]["line"]["speech"] == "[sighs] " + REPLY["text"]
+
+
+def test_trying_other_tags_changes_only_that_line(web, soup, fake):
+    web.post(f"/api/projects/{soup}/script")
+    id = review_of(web, soup)["id"]
+    web.patch(f"/api/projects/{soup}/lines/{id}/owner", json={"voice": "bill"})
+    fake.tag = "[furious] "
+    review = web.post(f"/api/projects/{soup}/lines/{id}/owner/rewrite").json()["reviews"][0]
+    assert review["reply"]["line"]["speech"].startswith("[furious]")
+    assert review["reply"]["line"]["voice"] == "bill"
+    assert review["line"]["speech"].startswith("[sighs]")
+    assert [asked["speaker"] for asked in fake.asked[-1]] == ["reviewer", "owner"]
+
+
+def test_left_out_reviews_and_replies_are_not_heard(web, soup, studio):
+    id = review_of(web, soup)["id"]
+    web.patch(f"/api/projects/{soup}/reviews/{id}/reply", json={"include": False})
+    web.post(f"/api/projects/{soup}/script")
+    assert [speaker for _, speaker, _ in studio.load(soup).lines()] == ["reviewer"]
+    web.patch(f"/api/projects/{soup}/reviews/{id}", json={"include": False})
+    assert list(studio.load(soup).lines()) == []
+
+
+def test_narrator_is_off_until_asked_for(web, soup, studio):
+    web.post(f"/api/projects/{soup}/script")
+    assert "narrator" not in [speaker for _, speaker, _ in studio.load(soup).lines()]
+    web.patch(f"/api/projects/{soup}", json={"narrator": True})
+    web.post(f"/api/projects/{soup}/script")
+    assert [speaker for _, speaker, _ in studio.load(soup).lines()] == ["narrator", "reviewer", "owner"]
+
+
+def test_unreadable_screenshot_does_not_lose_the_others(web, fake):
+    fake.reviews["tea"] = [REVIEW | {"text": "Tea was fine", "reply": None}]
+    id = web.post("/api/projects", json={"name": "Mixed"}).json()["id"]
+    for image in ("soup", "blurry", "tea"):
+        web.post(f"/api/projects/{id}/screenshots", content=PNG + image.encode())
+    answer = web.post(f"/api/projects/{id}/read")
+    assert answer.status_code == 502
+    assert "Can't read blurry" in answer.json()["detail"]
+
+    fake.reviews["blurry"] = [REVIEW | {"text": "Readable after all", "reply": None}]
+    project = web.post(f"/api/projects/{id}/read").json()
+    assert [review["text"] for review in project["reviews"]] == [REVIEW["text"], "Readable after all", "Tea was fine"]
+
+
+def test_moving_a_review_takes_its_line_along(web, fake):
+    fake.reviews["soup"] = [REVIEW, REVIEW | {"text": "Lovely", "reply": None}]
+    id = web.post("/api/projects", json={"name": "Two"}).json()["id"]
+    web.post(f"/api/projects/{id}/screenshots", content=PNG + b"soup")
+    web.post(f"/api/projects/{id}/read")
+    second = web.post(f"/api/projects/{id}/script").json()["reviews"][1]
+    moved = web.post(f"/api/projects/{id}/reviews/{second['id']}/move", json={"to": 0}).json()["reviews"]
+    assert moved[0]["text"] == "Lovely"
+    assert moved[0]["line"] == second["line"]
+
+
+def test_screenshot_with_reviews_can_not_be_removed(web, soup):
+    file = web.get(f"/api/projects/{soup}").json()["screenshots"][0]["file"]
+    assert web.get(f"/api/projects/{soup}/screenshots/{file}").content == PNG + b"soup"
+    assert web.delete(f"/api/projects/{soup}/screenshots/{file}").status_code == 400
+
+
+def test_projects_with_the_same_name_stay_apart(web):
+    ids = {web.post("/api/projects", json={"name": "Šialená polievka"}).json()["id"] for _ in range(2)}
+    assert ids == {"sialena-polievka", "sialena-polievka-2"}
+
+
+@pytest.mark.parametrize("path", ["..", "%2e%2e", "..%2f..%2fetc", "nothing"])
+def test_only_projects_can_be_opened(web, path):
+    assert web.get(f"/api/projects/{path}").status_code == 404
+
+
+def test_other_websites_can_not_use_the_server(web, soup):
+    path = f"/api/projects/{soup}/script"
+    assert web.post(path, headers={"Origin": "https://evil.example"}).status_code == 403
+    assert web.post(path, headers={"Host": "evil.example"}).status_code == 400
+    assert web.post(path, headers={"Origin": "http://localhost"}).status_code == 200
+
+
+def test_speak_records_only_what_is_new_or_changed(web, soup, studio, fake):
+    web.post(f"/api/projects/{soup}/script")
+    cli.speak(studio, soup, None, None)
+    cli.speak(studio, soup, None, None)
+    assert [body["input"] for body in fake.spoken] == ["[sighs] " + REVIEW["text"], "[sighs] " + REPLY["text"]]
+    assert fake.spoken[0]["provider"] == {"options": {"elevenlabs": {"language_code": "en"}}}
+
+    cli.speak(studio, soup, 2, "bill")
+    takes = studio.load(soup).reviews[0].reply.line.takes
+    assert [take.voice for take in takes] == ["daniel", "bill"]
+    assert all((studio.folder(soup) / take.file).read_bytes() == b"mp3" for take in takes)
