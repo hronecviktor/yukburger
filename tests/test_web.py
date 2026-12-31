@@ -262,6 +262,48 @@ def test_nothing_is_shown_before_the_password(studio, soup):
         assert later.get("/api/projects").status_code == status
 
 
+def test_a_public_address_works_behind_a_proxy(studio, soup):
+    address = "https://yuk.example"
+    app = create_app(studio, "gherkin", address)
+    inside = {"base_url": "http://yuk.example"}  # the proxy passes the name on, but not the encryption
+    client = TestClient(app, **inside)
+    answer = client.post("/login", data={"password": "gherkin"}, headers={"Origin": address}, follow_redirects=False)
+    assert "Secure" in answer.headers["set-cookie"]
+    ticket = {"Cookie": answer.headers["set-cookie"].partition(";")[0]}
+    path = f"/api/projects/{soup}"
+    for origin, status in ((address, 200), ("http://yuk.example", 403), ("https://evil.example", 403)):
+        given = client.patch(path, json={"name": "New"}, headers=ticket | {"Origin": origin})
+        assert given.status_code == status
+    assert client.get(path, headers=ticket | {"Host": "evil.example"}).status_code == 400
+    assert client.get(path, headers=ticket | {"Host": "localhost:8017"}).status_code == 200
+    assert client.get(path).status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("password", "address"),
+    [(None, "https://yuk.example"), ("gherkin", "yuk.example"), ("gherkin", "https://yuk.example/burger")],
+)
+def test_bad_public_addresses_are_refused(studio, password, address):
+    with pytest.raises(ValueError):
+        create_app(studio, password, address)
+
+
+def test_guessing_passwords_is_stopped_for_a_minute(studio, monkeypatch):
+    now = 1000.0
+    monkeypatch.setattr("yukburger.login.time.monotonic", lambda: now)
+    visitor = TestClient(create_app(studio, "gherkin"), base_url="http://localhost")
+    friend = TestClient(visitor.app, base_url="http://localhost")
+    friend.post("/login", data={"password": "gherkin"})
+    for _ in range(10):
+        assert visitor.post("/login", data={"password": "guess"}).url.fragment == "wrong"
+    assert visitor.post("/login", data={"password": "gherkin"}).url.fragment == "wait"
+    assert visitor.get("/api/projects").status_code == 401
+    assert friend.get("/api/projects").status_code == 200
+    now += 61
+    visitor.post("/login", data={"password": "gherkin"})
+    assert visitor.get("/api/projects").status_code == 200
+
+
 def test_speak_records_only_what_is_new_or_changed(web, soup, studio, fake):
     web.post(f"/api/projects/{soup}/script")
     cli.speak(studio, soup, None, None)

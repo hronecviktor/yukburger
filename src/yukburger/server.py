@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import Body, FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
@@ -105,17 +106,26 @@ def show(id: str, project: Project) -> dict[str, Any]:
     return body | {"id": id}
 
 
-def create_app(studio: Studio, password: str | None = None) -> FastAPI:
+def create_app(studio: Studio, password: str | None = None, address: str | None = None) -> FastAPI:
+    """The address is where a proxy in front of this server answers, such as https://yukburger.example.com."""
     app = FastAPI(title="yukburger")
+    public = urlsplit(address or "")
+    if address:
+        if public.scheme not in ("http", "https") or not public.hostname or public.path not in ("", "/"):
+            raise ValueError(f"{address} is not an address like https://yukburger.example.com.")
+        if not password:
+            raise ValueError("Set a password too, because others can reach this address.")
     if password:
         login.ask_for(app, password, STATIC / "login.html")
     # Without these two checks, any website open in the same browser could reach this server and spend money with it.
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    hosts = ["localhost", "127.0.0.1", *([public.hostname] if public.hostname else [])]
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
 
     @app.middleware("http")
     async def same_origin(request: Request, call_next):
-        origin = request.headers.get("origin")
-        if origin and origin != f"http://{request.headers.get('host')}":
+        origin, host = request.headers.get("origin"), request.headers.get("host")
+        scheme = public.scheme if host == public.netloc else "http"
+        if origin and origin != f"{scheme}://{host}":
             return JSONResponse({"detail": "Requests from other websites are not allowed."}, 403)
         return await call_next(request)
 
@@ -342,8 +352,10 @@ def create_app(studio: Studio, password: str | None = None) -> FastAPI:
 
     @app.post("/api/projects/{id}/reels/{reel_id}/export")
     def export(id: str, reel_id: str, request: Request) -> dict:
-        # The browser that draws the video gets in with the same cookies as whoever asked for it.
-        studio.export(id, reel_id, str(request.base_url).rstrip("/"), request.cookies)
+        # The browser that draws the video comes straight here, and gets in with the cookie of whoever asked for it.
+        here, port = request.scope["server"]
+        cookies = {name: value for name, value in request.cookies.items() if name == login.COOKIE}
+        studio.export(id, reel_id, f"http://{here}:{port}", cookies)
         return studio.reel(id, reel_id)
 
     @app.get("/api/projects/{id}/reels/{reel_id}/download")

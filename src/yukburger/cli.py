@@ -53,11 +53,16 @@ def main() -> None:
         sys.exit("Set OPENROUTER_API_KEY, for example in .env, and run: uv run --env-file .env yukburger …")
     studio = Studio(args.projects, OpenRouter(key), args.reader, args.voice_model)
     if args.command == "serve":
-        print(f"yukburger is at http://localhost:{args.port}")
         password = os.environ.get("YUKBURGER_PASSWORD")
         if not password:
             print("It opens without a password. To ask for one, set YUKBURGER_PASSWORD, for example in .env.")
-        uvicorn.run(create_app(studio, password), host="127.0.0.1", port=args.port, log_level="warning")
+        address = os.environ.get("YUKBURGER_ADDRESS")
+        try:
+            app = create_app(studio, password, address)
+        except ValueError as error:
+            sys.exit(f"YUKBURGER_ADDRESS: {error}")
+        print(f"yukburger is at {address or f'http://localhost:{args.port}'}")
+        uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
         return
     try:
         speak(studio, args.project, args.line, args.voice)

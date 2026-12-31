@@ -39,10 +39,52 @@ uv run --env-file .env yukburger speak soup --line 2 --voice bill   # another ta
 
 - Screenshots and tags go through `anthropic/claude-sonnet-5.6`, and voices through `elevenlabs/eleven-v4`. Change them with `--reader` and `--voice-model`, before the command. The screenshots and the text of the reviews are sent to OpenRouter and the model's provider.
 - Only the buttons that read, write, record, translate or try other tags cost money. Making videos is free: it happens on your computer. Nothing paid runs by itself. The list of projects shows what each one has cost so far. Recordings are counted by the price per character, so the figure is wrong for a voice model that charges by the second.
-- The editor only answers on your own computer, with or without a password. It asks for the password once in each browser. Changing it, which takes a restart, logs every browser out.
+- The editor only answers on your own computer, unless you [put it on a server](#on-a-server). It asks for the password once in each browser. Changing it, which takes a restart, logs every browser out.
 - Everything is kept in `projects/`, one folder for each project, with the finished files in `export/`.
 - Texts in scripts other than Latin, Greek and Cyrillic, and emoji, are drawn with the fonts of your computer.
 - `projects/`, `screenshots/` and `.env` are ignored by git, because reviews carry real people's names.
+
+## On a server
+
+Linux on x86-64 or arm64 with about 2 GB of memory will do. Install the browser together with what it needs from the system:
+
+```sh
+uv run playwright install --with-deps chromium-headless-shell
+```
+
+yukburger only listens on the server itself, so put a proxy with HTTPS in front of it. With [Caddy](https://caddyserver.com):
+
+```
+yukburger.example.com {
+	reverse_proxy 127.0.0.1:8017
+}
+```
+
+Tell yukburger its address in `.env`, and restart it. It then needs a password too, so choose a long one:
+
+```sh
+YUKBURGER_ADDRESS=https://yukburger.example.com
+YUKBURGER_PASSWORD='...'
+```
+
+To keep it running, save this as `~/.config/systemd/user/yukburger.service`, with the folder of your clone:
+
+```ini
+[Service]
+WorkingDirectory=%h/yukburger
+ExecStart=%h/.local/bin/uv run --no-dev --env-file .env yukburger serve
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user enable --now yukburger
+sudo loginctl enable-linger $USER  # also while you are logged out
+```
+
+Back up `projects/`: everything you make is in there.
 
 ## License of the font
 

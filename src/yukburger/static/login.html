@@ -18,15 +18,16 @@
     input, button { box-sizing: border-box; width: 100%; padding: .55rem .7rem; font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
     button { background: var(--pickle); border-color: var(--pickle); color: var(--on-pickle); font-weight: 600; cursor: pointer; }
     :focus-visible { outline: 3px solid var(--pickle); outline-offset: 2px; }
-    #wrong { margin: 0; color: var(--ketchup); }
-    #wrong:not(:target) { display: none; }
+    p { margin: 0; color: var(--ketchup); }
+    p:not(:target) { display: none; }
   </style>
 </head>
 <body>
   <form method="post" action="/login">
     <h1>yukburger</h1>
-    <label>Password <input type="password" name="password" autocomplete="current-password" required autofocus aria-describedby="wrong"></label>
+    <label>Password <input type="password" name="password" autocomplete="current-password" required autofocus aria-describedby="wrong wait"></label>
     <p id="wrong">That's not the password.</p>
+    <p id="wait">Too many wrong passwords. Wait a minute, then try again.</p>
     <button>Open</button>
   </form>
 </body>
