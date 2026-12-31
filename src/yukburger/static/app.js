@@ -88,9 +88,9 @@ async function call(method, path, body) {
 // Saves go out one after the other, so that a slow one can't overwrite a later one.
 let saves = Promise.resolve();
 
-function save(path, body) {
+function save(path, body, method = "PATCH") {
   saves = saves
-    .then(() => call("PATCH", `/projects/${project.id}${path}`, body))
+    .then(() => call(method, `/projects/${project.id}${path}`, body))
     .then((answer) => {
       if (answer.id !== project?.id) return;
       project = answer;
@@ -784,16 +784,35 @@ function preview(reel, data) {
   return el("div", { className: "preview" }, tabs, frame, controls);
 }
 
-function lookSwitch(key, label, hint) {
+function lookOf(reel) {
+  return project.looks[reel.id] ?? project.look;
+}
+
+function saveLook(reel, change) {
+  return save(project.looks[reel.id] ? `/reels/${reel.id}/look` : "/look", change).then(draw);
+}
+
+function lookSwitch(reel, key, label, hint) {
   const id = `look-${key}`;
   return el("label", { className: "check", htmlFor: id },
-    el("input", { type: "checkbox", id, checked: project.look[key], onchange: (event) => save("/look", { [key]: event.target.checked }).then(draw) }),
+    el("input", { type: "checkbox", id, checked: lookOf(reel)[key], onchange: (event) => saveLook(reel, { [key]: event.target.checked }) }),
     el("span", {}, label, hint ? el("span", { className: "soft small" }, ` ${hint}`) : null));
+}
+
+function ownLookSwitch(reel) {
+  return el("label", { className: "check", htmlFor: "own-look" },
+    el("input", {
+      type: "checkbox", id: "own-look", checked: Boolean(project.looks[reel.id]),
+      onchange: (event) => (event.target.checked
+        ? save(`/reels/${reel.id}/look`, {})
+        : save(`/reels/${reel.id}/look`, undefined, "DELETE")).then(draw),
+    }),
+    el("span", {}, "This reel has its own look", el("span", { className: "soft small" }, " the others keep that of the project")));
 }
 
 function subtitleFields(reel) {
   const lines = heardLines().filter(({ review, line }) => reel.reviews.some((one) => one.id === review.id) && line.language !== "en");
-  if (!project.look.subtitles) return null;
+  if (!lookOf(reel).subtitles) return null;
   if (!lines.length) return el("p", { className: "soft small" }, "This reel is in English already, so it gets no subtitles.");
   const missing = heardLines().filter(({ line }) => line.language !== "en" && !line.subtitle).length;
   const button = el("button", { className: "paid", onclick: () => run(button, "Translating…", () => call("POST", `/projects/${project.id}/subtitles`)) },
@@ -881,17 +900,20 @@ function drawReel() {
     reels.length > 1 ? field("Reel", "which", el("select", { onchange: (event) => { reelId = event.target.value; draw(); } },
       ...reels.map((one) => el("option", { value: one.id, selected: one === reel },
         `${isPosted(one) ? "✓ Posted: " : ""}${one.title.length > 60 ? `${one.title.slice(0, 60)}…` : one.title}`)))) : null,
-    el("h2", {}, "Look of the whole project"),
-    lookSwitch("combined", "All reviews in one reel", "and a carousel"),
-    lookSwitch("original", "Show the original screenshot", "names stay visible in it"),
-    lookSwitch("names", "Show names and places"),
-    lookSwitch("reply_at_once", "Show the reply right away", "instead of when the owner speaks"),
-    lookSwitch("dark", "Dark card"),
-    lookSwitch("captions", "Captions", "word by word"),
-    lookSwitch("subtitles", "English subtitles"),
+    project.look.combined || reels.length > 1 ? el("label", { className: "check", htmlFor: "combined" },
+      el("input", { type: "checkbox", id: "combined", checked: project.look.combined, onchange: (event) => save("/look", { combined: event.target.checked }).then(draw) }),
+      el("span", {}, "All reviews in one reel", el("span", { className: "soft small" }, " and a carousel"))) : null,
+    el("h2", {}, project.looks[reel.id] ? "Look of this reel" : reels.length > 1 ? "Look of the whole project" : "Look"),
+    reels.length > 1 || project.looks[reel.id] ? ownLookSwitch(reel) : null,
+    lookSwitch(reel, "original", "Show the original screenshot", "names stay visible in it"),
+    lookSwitch(reel, "names", "Show names and places"),
+    lookSwitch(reel, "reply_at_once", "Show the reply right away", "instead of when the owner speaks"),
+    lookSwitch(reel, "dark", "Dark card"),
+    lookSwitch(reel, "captions", "Captions", "word by word"),
+    lookSwitch(reel, "subtitles", "English subtitles"),
     subtitleFields(reel),
-    field("Background", "background", el("select", { onchange: (event) => save("/look", { background: event.target.value }).then(draw) },
-      ...BACKGROUNDS.map((name) => el("option", { value: name, selected: name === project.look.background }, capital(name))))));
+    field("Background", "background", el("select", { onchange: (event) => saveLook(reel, { background: event.target.value }) },
+      ...BACKGROUNDS.map((name) => el("option", { value: name, selected: name === lookOf(reel).background }, capital(name))))));
   right.append(settings);
   if (unrecorded) {
     right.prepend(el("p", { className: "note" }, `${many(unrecorded, "line")} changed or not recorded yet. `, el("a", { href: `#/${project.id}/voice` }, "Go to the voices")));

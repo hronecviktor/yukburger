@@ -267,6 +267,22 @@ def create_app(studio: Studio, password: str | None = None) -> FastAPI:
             edit.apply(project.look)
         return show(id, studio.load(id))
 
+    @app.patch("/api/projects/{id}/reels/{reel_id}/look")
+    def edit_own_look(id: str, reel_id: str, edit: LookEdit) -> dict:
+        """Give a reel its own look, which begins as that of the project."""
+        with studio.edit(id) as project:
+            studio.reel_reviews(project, reel_id)
+            own = project.look_of(reel_id).model_copy()
+            edit.apply(own)
+            project.looks[reel_id] = own
+        return show(id, studio.load(id))
+
+    @app.delete("/api/projects/{id}/reels/{reel_id}/look")
+    def drop_own_look(id: str, reel_id: str) -> dict:
+        with studio.edit(id) as project:
+            project.looks.pop(reel_id, None)
+        return show(id, studio.load(id))
+
     @app.post("/api/projects/{id}/subtitles")
     def subtitles(id: str) -> dict:
         studio.subtitle(id)

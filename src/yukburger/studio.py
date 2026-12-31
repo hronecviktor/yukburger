@@ -138,6 +138,7 @@ class Studio:
             for review in gone:
                 self._delete_export(self.folder(id), review.id)
                 project.captions.pop(review.id, None)
+                project.looks.pop(review.id, None)
 
     def read(self, id: str) -> None:
         """Read the reviews in every screenshot that hasn't been read yet."""
@@ -309,12 +310,12 @@ class Studio:
         project = self.load(id)
         folder = self.folder(id)
         reviews = self.reel_reviews(project, reel_id)
-        timeline = reel.timeline(project, folder, reviews)
+        timeline = reel.timeline(project, project.look_of(reel_id), folder, reviews)
         mark = folder / "export" / f"{reel_id}.txt"
         made = mark.read_text(encoding="utf-8").splitlines() if mark.is_file() else []
         return timeline | {
             "caption": project.captions.get(reel_id, ""),
-            "alt": [reel.alt_text(review, project.look.names) for review in reviews],
+            "alt": [reel.alt_text(review, project.look_of(reel_id).names) for review in reviews],
             "files": made[1:],
             "current": made[:1] == [reel.fingerprint(timeline)],
         }
@@ -323,7 +324,7 @@ class Studio:
         """The sound of a reel, mixed again only when it has changed."""
         project = self.load(id)
         folder = self.folder(id)
-        timeline = reel.timeline(project, folder, self.reel_reviews(project, reel_id))
+        timeline = reel.timeline(project, project.look_of(reel_id), folder, self.reel_reviews(project, reel_id))
         lines = [(line["file"], line["start"]) for scene in timeline["scenes"] for line in scene["lines"]]
         name = f"{reel_id}-{reel.fingerprint({'lines': lines, 'seconds': timeline['seconds']})}.wav"
         mixes = folder / "mix"
@@ -338,7 +339,8 @@ class Studio:
 
     def caption(self, id: str, reel_id: str) -> None:
         project = self.load(id)
-        text = write_caption(self.api, self.reader, self.reel_reviews(project, reel_id), project.look.names)
+        names = project.look_of(reel_id).names
+        text = write_caption(self.api, self.reader, self.reel_reviews(project, reel_id), names)
         with self.edit(id) as project:
             project.captions[reel_id] = text
 
@@ -351,7 +353,7 @@ class Studio:
             project = self.load(id)
             reviews = self.reel_reviews(project, reel_id)
             folder = self.folder(id)
-            timeline = reel.timeline(project, folder, reviews)
+            timeline = reel.timeline(project, project.look_of(reel_id), folder, reviews)
             # The id keeps the names apart, also when two reviews begin with the same words.
             name = id if reel_id == "all" else f"{id}-{slug(reviews[0].text)[:30].strip('-')}-{reel_id}"
             video, cover = f"{name}-reel.mp4", f"{name}-cover.jpg"

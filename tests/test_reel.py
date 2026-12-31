@@ -69,6 +69,33 @@ def test_hidden_names_are_nowhere_in_the_reel(web, recorded, studio):
     assert "Test Kitchen" not in web.get(path).text
 
 
+def test_a_reel_can_have_its_own_look(web, recorded, studio, fake):
+    fake.reviews["tea"] = [REVIEW | {"text": "Tea", "reply": None}]
+    web.post(f"/api/projects/{recorded}/screenshots", content=PNG + b"tea")
+    web.post(f"/api/projects/{recorded}/read")
+    web.post(f"/api/projects/{recorded}/script")
+    cli.speak(studio, recorded, None, None)
+    path = f"/api/projects/{recorded}"
+    soup, tea = studio.reels(studio.load(recorded))
+
+    def looks():
+        return [
+            (look["background"], look["dark"])
+            for look in (web.get(f"{path}/reels/{id}").json()["look"] for id in (soup, tea))
+        ]
+
+    web.patch(f"{path}/look", json={"dark": True})
+    web.patch(f"{path}/reels/{tea}/look", json={"background": "onion"})
+    assert looks() == [("mustard", True), ("onion", True)]
+    web.patch(f"{path}/look", json={"dark": False, "background": "bun"})
+    assert looks() == [("bun", False), ("onion", True)]
+    web.patch(f"{path}/reels/{tea}/look", json={"names": False})
+    assert "Test Kitchen" not in web.get(f"{path}/reels/{tea}").text
+    assert "Test Kitchen" in web.get(f"{path}/reels/{soup}").text
+    web.delete(f"{path}/reels/{tea}/look")
+    assert looks() == [("bun", False), ("bun", False)]
+
+
 def test_only_other_languages_get_subtitles(web, fake, studio):
     czech = REVIEW | {"text": "Polévka byla studená", "language": "cs"}
     fake.reviews["soup"] = [czech]

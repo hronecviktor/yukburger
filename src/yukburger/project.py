@@ -112,7 +112,7 @@ class Screenshot(BaseModel):
 
 
 class Look(BaseModel):
-    """How the reels and posts of a project look."""
+    """How a reel and its post look."""
 
     combined: bool = False  # one reel for all reviews, instead of one for each
     original: bool = False  # the screenshot itself, instead of a card drawn from the review
@@ -128,6 +128,7 @@ class Project(BaseModel):
     name: str
     narrator: bool = False
     look: Look = Field(default_factory=Look)
+    looks: dict[str, Look] = Field(default_factory=dict)  # of the reels that have their own, by their id
     captions: dict[str, str] = Field(default_factory=dict)  # the text to post with each reel, by its id
     screenshots: list[Screenshot] = Field(default_factory=list)
     reviews: list[Review] = Field(default_factory=list)
@@ -147,6 +148,9 @@ class Project(BaseModel):
             if review.id == id:
                 return review
         raise LookupError(f"There is no review {id}.")
+
+    def look_of(self, reel_id: str) -> Look:
+        return self.looks.get(reel_id, self.look)
 
     def texts(self) -> Iterator[tuple[Review, Speaker, Text]]:
         """Every text that is read aloud, in order, without the narrator's."""

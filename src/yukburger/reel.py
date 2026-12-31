@@ -17,7 +17,7 @@ import imageio_ffmpeg
 from playwright.sync_api import Error as BrowserError
 from playwright.sync_api import Page, sync_playwright
 
-from yukburger.project import Project, Review
+from yukburger.project import Look, Project, Review
 
 LEAD = 0.9  # seconds from the start of a review until the first word, while its card appears
 GAP = 0.45  # between two speakers
@@ -52,7 +52,7 @@ def measure(file: Path) -> tuple[float, float]:
     return int(hours) * 3600 + int(minutes) * 60 + float(seconds), round(gain, 1)
 
 
-def timeline(project: Project, folder: Path, reviews: list[Review]) -> dict[str, Any]:
+def timeline(project: Project, look: Look, folder: Path, reviews: list[Review]) -> dict[str, Any]:
     """Everything that is seen and heard in a reel, with its times in seconds."""
     scenes = []
     clock = 0.0
@@ -88,8 +88,8 @@ def timeline(project: Project, folder: Path, reviews: list[Review]) -> dict[str,
                 "start": round(clock, 3),
                 "end": end,
                 "screenshot": review.screenshot,
-                "author": review.author if project.look.names else None,
-                "place": review.place if project.look.names else None,
+                "author": review.author if look.names else None,
+                "place": review.place if look.names else None,
                 "stars": review.stars,
                 "age": review.age,
                 "text": review.text,
@@ -100,7 +100,7 @@ def timeline(project: Project, folder: Path, reviews: list[Review]) -> dict[str,
             }
         )
         clock = end
-    return {"seconds": clock, "look": project.look.model_dump(exclude={"combined"}), "scenes": scenes}
+    return {"seconds": clock, "look": look.model_dump(exclude={"combined"}), "scenes": scenes}
 
 
 def fingerprint(reel: dict[str, Any]) -> str:
