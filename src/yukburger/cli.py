@@ -33,7 +33,7 @@ def write_script(api: OpenRouter, folder: Path, images: list[Path], model: str) 
         if review.cut_off or (review.reply and review.reply.cut_off):
             print("  ! The text is cut off in the screenshot.")
         if review.translated_from:
-            print(f"  ! Google translated this from {review.translated_from}. For the original, use a new screenshot.")
+            print(f"  Translated by Google from {review.translated_from}.")
     for number, line in enumerate(lines, 1):
         print(f"\nLine {number} ({line.speaker}, {line.voice}):\n  {line.speech}")
         if number - 1 in plain:

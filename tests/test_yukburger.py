@@ -98,10 +98,11 @@ def test_review_with_only_stars_has_no_line(tmp_path, image):
     assert project.lines == []
 
 
-def test_translated_review_is_pointed_out(tmp_path, image, capsys):
+def test_translated_review_is_read_as_shown(tmp_path, image, capsys):
     fake = FakeOpenRouter(TAGGED, reviews=[REVIEW | {"translated_from": "et"}])
     cli.write_script(fake.api, tmp_path / "p", [image], "reader")
-    assert "Google translated this from et" in capsys.readouterr().out
+    assert "Translated by Google from et" in capsys.readouterr().out
+    assert Project.load(tmp_path / "p").lines[0].language == "en"
 
 
 def test_script_never_overwrites_a_project(tmp_path, image):
