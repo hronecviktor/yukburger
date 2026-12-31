@@ -295,7 +295,7 @@ class Studio:
         with self.edit(id) as project:
             project.captions[reel_id] = text
 
-    def export(self, id: str, reel_id: str, site: str) -> None:
+    def export(self, id: str, reel_id: str, site: str, cookies: dict[str, str]) -> None:
         """Make the video and pictures of a reel. The site is where this server answers, for the browser that draws."""
         if not self.rendering.acquire(blocking=False):
             raise ValueError("Another video is being made. Wait until it is done.")
@@ -316,6 +316,7 @@ class Studio:
             url = f"{site}/reel.html?project={id}&reel={reel_id}"
             reel.render(
                 url,
+                cookies,
                 timeline,
                 self.sound(id, reel_id),
                 draft / video,

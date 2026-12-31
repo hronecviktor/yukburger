@@ -54,7 +54,10 @@ def main() -> None:
     studio = Studio(args.projects, OpenRouter(key), args.reader, args.voice_model)
     if args.command == "serve":
         print(f"yukburger is at http://localhost:{args.port}")
-        uvicorn.run(create_app(studio), host="127.0.0.1", port=args.port, log_level="warning")
+        password = os.environ.get("YUKBURGER_PASSWORD")
+        if not password:
+            print("It opens without a password. To ask for one, set YUKBURGER_PASSWORD, for example in .env.")
+        uvicorn.run(create_app(studio, password), host="127.0.0.1", port=args.port, log_level="warning")
         return
     try:
         speak(studio, args.project, args.line, args.voice)

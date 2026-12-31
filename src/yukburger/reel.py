@@ -133,6 +133,7 @@ def _open(page: Page, url: str, width: int, height: int) -> None:
 
 def render(
     url: str,
+    cookies: dict[str, str],
     reel: dict[str, Any],
     sound: Path,
     video: Path,
@@ -146,6 +147,9 @@ def render(
             browser = playwright.chromium.launch()
             try:
                 page = browser.new_page()
+                page.context.add_cookies(
+                    [{"name": name, "value": value, "url": url} for name, value in cookies.items()]
+                )
                 for number, picture in enumerate(pictures):
                     _open(page, f"{url}&format=post&scene={number}", 1080, 1350)
                     page.screenshot(path=picture, type="jpeg", quality=93)

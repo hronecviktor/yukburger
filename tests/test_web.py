@@ -1,7 +1,9 @@
 import pytest
 from conftest import MP3, PNG, REPLY, REVIEW
+from fastapi.testclient import TestClient
 
 from yukburger import cli
+from yukburger.server import create_app
 
 
 def review_of(web, id, number=0):
@@ -151,6 +153,32 @@ def test_other_websites_can_not_use_the_server(web, soup):
     assert web.post(path, headers={"Origin": "https://evil.example"}).status_code == 403
     assert web.post(path, headers={"Host": "evil.example"}).status_code == 400
     assert web.post(path, headers={"Origin": "http://localhost"}).status_code == 200
+
+
+def test_nothing_is_shown_before_the_password(studio, soup):
+    def visit(password):
+        return TestClient(create_app(studio, password), base_url="http://localhost")
+
+    visitor = visit("kyslá uhorka & 1+1")
+    file = studio.load(soup).screenshots[0].file
+    hidden = ["/", "/app.js", "/docs", "/openapi.json", "/api/projects", f"/api/projects/{soup}/screenshots/{file}"]
+    for path in hidden:
+        answer = visitor.get(path)
+        assert answer.status_code == 401
+        assert "Soup" not in answer.text
+    assert visitor.delete(f"/api/projects/{soup}/screenshots/{file}").status_code == 401
+
+    for wrong in ({"password": "wrong"}, {}):
+        visitor.post("/login", data=wrong)
+        assert visitor.get("/api/projects").status_code == 401
+    assert 'action="/login"' not in visitor.post("/login", data={"password": "kyslá uhorka & 1+1"}).text
+    assert [visitor.get(path).status_code for path in hidden] == [200] * len(hidden)
+
+    # The browser stays logged in when the server restarts, but not when the password changes.
+    for password, status in (("kyslá uhorka & 1+1", 200), ("another", 401)):
+        later = visit(password)
+        later.cookies = visitor.cookies
+        assert later.get("/api/projects").status_code == status
 
 
 def test_speak_records_only_what_is_new_or_changed(web, soup, studio, fake):

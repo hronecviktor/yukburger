@@ -1,4 +1,4 @@
-"""The web page's side of the server. It is for one person on their own computer, so there is no login."""
+"""The web page's side of the server. It is for one person on their own computer, so there are no accounts."""
 
 from pathlib import Path
 from typing import Annotated, Any
@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from yukburger import login
 from yukburger.openrouter import OpenRouterError
 from yukburger.project import Background, Line, Project, Sentiment, Speaker, Text
 from yukburger.reel import ReelError
@@ -87,8 +88,10 @@ def show(id: str, project: Project) -> dict[str, Any]:
     return body | {"id": id}
 
 
-def create_app(studio: Studio) -> FastAPI:
+def create_app(studio: Studio, password: str | None = None) -> FastAPI:
     app = FastAPI(title="yukburger")
+    if password:
+        login.ask_for(app, password, STATIC / "login.html")
     # Without these two checks, any website open in the same browser could reach this server and spend money with it.
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
 
@@ -279,7 +282,8 @@ def create_app(studio: Studio) -> FastAPI:
 
     @app.post("/api/projects/{id}/reels/{reel_id}/export")
     def export(id: str, reel_id: str, request: Request) -> dict:
-        studio.export(id, reel_id, str(request.base_url).rstrip("/"))
+        # The browser that draws the video gets in with the same cookies as whoever asked for it.
+        studio.export(id, reel_id, str(request.base_url).rstrip("/"), request.cookies)
         return studio.reel(id, reel_id)
 
     @app.get("/api/progress")

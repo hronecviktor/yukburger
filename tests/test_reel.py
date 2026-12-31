@@ -1,7 +1,9 @@
 import re
 import threading
 import time
+from contextlib import contextmanager
 
+import httpx
 import pytest
 import uvicorn
 from conftest import PNG, REVIEW, tone
@@ -95,10 +97,9 @@ def test_quiet_and_loud_recordings_end_up_equally_loud(tmp_path):
     assert levels == pytest.approx([LOUDNESS, LOUDNESS], abs=0.5)
 
 
-@pytest.fixture
-def site(studio):
-    """The address of a real server, for the browser that draws."""
-    server = uvicorn.Server(uvicorn.Config(create_app(studio), port=0, log_level="error"))
+@contextmanager
+def serving(app):
+    server = uvicorn.Server(uvicorn.Config(app, port=0, log_level="error"))
     thread = threading.Thread(target=server.run)
     thread.start()
     while not server.started:
@@ -106,6 +107,13 @@ def site(studio):
     yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
     server.should_exit = True
     thread.join()
+
+
+@pytest.fixture
+def site(studio):
+    """The address of a real server, for the browser that draws."""
+    with serving(create_app(studio)) as address:
+        yield address
 
 
 @pytest.mark.parametrize("at_once", [False, True])
@@ -135,9 +143,11 @@ def test_cover_shows_the_stars_but_not_the_reply(recorded, studio, site):
         assert page.evaluate("document.querySelector('.text').style.opacity") == "1"
 
 
-def test_export_makes_a_video_and_a_picture(recorded, studio, web, site):
+def test_export_makes_a_video_and_a_picture_behind_a_password(recorded, studio, web):
     reel_id = only_reel(studio, recorded)
-    studio.export(recorded, reel_id, site)
+    with serving(create_app(studio, "gherkin")) as site, httpx.Client(base_url=site, timeout=60) as client:
+        client.post("/login", data={"password": "gherkin"})
+        assert client.post(f"/api/projects/{recorded}/reels/{reel_id}/export").is_success
     reel = studio.reel(recorded, reel_id)
     video, cover, picture = (studio.exported(recorded, file) for file in reel["files"])
     assert reel["current"]

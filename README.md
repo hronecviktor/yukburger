@@ -8,6 +8,7 @@ You need [uv](https://docs.astral.sh/uv/) and an [OpenRouter](https://openrouter
 
 ```sh
 OPENROUTER_API_KEY=...
+YUKBURGER_PASSWORD='...'  # optional: the editor asks for it before it shows anything
 ```
 
 Install the browser that draws the videos, once. Then start the editor and open http://localhost:8017:
@@ -38,7 +39,7 @@ uv run --env-file .env yukburger speak soup --line 2 --voice bill   # another ta
 
 - Screenshots and tags go through `anthropic/claude-sonnet-5.6`, and voices through `elevenlabs/eleven-v4`. Change them with `--reader` and `--voice-model`, before the command. The screenshots and the text of the reviews are sent to OpenRouter and the model's provider.
 - Only the buttons that read, write, record, translate or try other tags cost money. Making videos is free: it happens on your computer. Nothing paid runs by itself.
-- The editor has no login, so it only answers on your own computer.
+- The editor only answers on your own computer, with or without a password. It asks for the password once in each browser. Changing it, which takes a restart, logs every browser out.
 - Everything is kept in `projects/`, one folder for each project, with the finished files in `export/`.
 - Texts in scripts other than Latin, Greek and Cyrillic, and emoji, are drawn with the fonts of your computer.
 - `projects/`, `screenshots/` and `.env` are ignored by git, because reviews carry real people's names.

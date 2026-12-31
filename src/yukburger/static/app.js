@@ -78,6 +78,7 @@ async function call(method, path, body) {
     throw new Error("The yukburger server isn't answering. Is it still running?");
   }
   const answer = await response.json().catch(() => ({}));
+  if (response.status === 401) location.reload(); // which shows the login page
   if (!response.ok) {
     throw new Error(typeof answer.detail === "string" ? answer.detail : `The server refused this (${response.status}).`);
   }
