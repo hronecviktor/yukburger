@@ -11,7 +11,7 @@ from PIL import Image
 
 from yukburger.openrouter import OpenRouter
 from yukburger.server import create_app
-from yukburger.studio import Studio
+from yukburger.studio import VOICE_MODEL, Studio
 
 
 def picture(size=(4, 4), color="white", kind="png") -> bytes:
@@ -54,6 +54,8 @@ class FakeOpenRouter:
         self.spoken = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": VOICE_MODEL, "pricing": {"prompt": "0.00008"}}]})
         body = json.loads(request.content)
         if request.url.path.endswith("/audio/speech"):
             self.spoken.append(body)
@@ -62,10 +64,14 @@ class FakeOpenRouter:
         content = body["messages"][1]["content"]
         if body["response_format"]["json_schema"]["name"] == "Caption":
             answer = {"caption": "Cold soup. #soup"}
-            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+            return httpx.Response(
+                200, json={"choices": [{"message": {"content": json.dumps(answer)}}], "usage": {"cost": 0.01}}
+            )
         if body["response_format"]["json_schema"]["name"] == "Casting":
             answer = {"voices": [self.voices[number % 2] for number in range(len(json.loads(content)))]}
-            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+            return httpx.Response(
+                200, json={"choices": [{"message": {"content": json.dumps(answer)}}], "usage": {"cost": 0.01}}
+            )
         if isinstance(content, list):
             image = base64.b64decode(content[1]["image_url"]["url"].partition(",")[2]).removeprefix(PNG).decode()
             if image not in self.reviews:
@@ -76,7 +82,9 @@ class FakeOpenRouter:
             self.asked.append(lines)
             texts = [line.get("text", "One star.") for line in lines]
             answer = {"lines": [self.tag + (self.rewrite(text) if self.rewrite else text) for text in texts]}
-        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+        return httpx.Response(
+            200, json={"choices": [{"message": {"content": json.dumps(answer)}}], "usage": {"cost": 0.01}}
+        )
 
 
 @pytest.fixture

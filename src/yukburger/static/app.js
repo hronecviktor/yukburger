@@ -221,6 +221,10 @@ async function upload(id, files) {
   for (const file of files) await call("POST", `/projects/${id}/screenshots`, file);
 }
 
+function dollars(amount) {
+  return amount > 0 && amount < 0.01 ? "less than $0.01" : `$${amount.toFixed(2)}`;
+}
+
 // A project in the list, where it and each of its reviews can be marked as posted.
 function projectCard(item) {
   const { posts } = item;
@@ -239,6 +243,7 @@ function projectCard(item) {
   };
   const whole = box(`posted-${item.id}`, posts.length > 1 ? "All posted" : "Posted", posts.map((post) => post.id));
   const each = posts.map((post) => box(`posted-${item.id}-${post.id}`, post.title || "Only stars", [post.id]));
+  const spent = Object.values(item.spent).reduce((sum, amount) => sum + amount, 0);
   const card = el("div", { className: "shot" },
     el("a", { className: "shot", href: `#/${item.id}/${item.reviews ? "script" : "screenshots"}` },
       item.cover && el("img", { src: `/api/projects/${item.id}/screenshots/${item.cover}`, alt: "", loading: "lazy" }),
@@ -246,6 +251,8 @@ function projectCard(item) {
       el("span", { className: "soft small" }, item.reviews ? many(item.reviews, "review") : many(item.screenshots, "screenshot"))),
     posts.length ? whole.label : null,
     posts.length > 1 ? el("details", { className: "small" }, count, ...each.map(({ label }) => label)) : null,
+    spent > 0 ? el("details", { className: "small" }, el("summary", {}, `Cost ${dollars(spent)}`),
+      ...Object.entries(item.spent).map(([kind, amount]) => el("p", { className: "soft" }, `${capital(kind)}: ${dollars(amount)}`))) : null,
     el("div", {}, deleteButton(item.reviews ? `Delete with ${many(item.reviews, "review")}?` : "Really delete?", async () => {
       await call("DELETE", `/projects/${item.id}`);
       if (!place().id) await drawProjects();

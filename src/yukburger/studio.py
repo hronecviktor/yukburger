@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryFile
 from threading import Lock
-from typing import IO, Any
+from typing import IO, Any, Literal
 
 from yukburger import duplicates, reel
 from yukburger.openrouter import OpenRouter
@@ -72,6 +72,18 @@ class Studio:
             yield project
             project.save(folder)
 
+    @contextmanager
+    def paying(self, id: str, kind: Literal["reading", "writing", "recording"]) -> Iterator[OpenRouter]:
+        """Use OpenRouter, and add what it costs to the project, also when something goes wrong in between."""
+        self.folder(id)
+        api = self.api.meter()
+        try:
+            yield api
+        finally:
+            if api.cost:
+                with self.edit(id) as project:
+                    setattr(project.spent, kind, getattr(project.spent, kind) + api.cost)
+
     def projects(self) -> list[tuple[str, Project]]:
         """Every project with its id, the last changed first."""
         files = sorted(self.root.glob("*/project.json"), key=lambda file: file.stat().st_mtime, reverse=True)
@@ -112,7 +124,7 @@ class Studio:
             places = [
                 {"project": other, "name": name, "number": number, "posted": copy.posted}
                 for other, name, number, copy in known
-                if copy.id != review.id and duplicates.same(review, copy)
+                if (other, copy.id) != (id, review.id) and duplicates.same(review, copy)
             ]
             if places:
                 found[review.id] = sorted(places, key=lambda place: not place["posted"])
@@ -145,8 +157,8 @@ class Studio:
         folder = self.folder(id)
         files = [screenshot.file for screenshot in self.load(id).screenshots if not screenshot.read]
         errors = []
-        with ThreadPoolExecutor(4) as pool:
-            jobs = {pool.submit(read_reviews, self.api, self.reader, folder / file): file for file in files}
+        with self.paying(id, "reading") as api, ThreadPoolExecutor(4) as pool:
+            jobs = {pool.submit(read_reviews, api, self.reader, folder / file): file for file in files}
             for job in as_completed(jobs):
                 # Each result is saved at once, so an error in one screenshot doesn't lose the others.
                 if error := job.exception():
@@ -181,12 +193,13 @@ class Studio:
         texts = [entry for entry in project.texts() if outdated(entry[2])]
         silent = [review for review, speaker, _ in project.texts() if speaker == "reviewer" and not review.intro]
         if texts:
-            with ThreadPoolExecutor() as pool:
-                voices = pool.submit(cast, self.api, self.reader, texts)
-                speeches = direct(self.api, self.reader, texts)
+            with self.paying(id, "writing") as api, ThreadPoolExecutor() as pool:
+                voices = pool.submit(cast, api, self.reader, texts)
+                speeches = direct(api, self.reader, texts)
             self._apply(id, texts, speeches, voices.result())
         if project.narrator and silent:
-            intros = introduce(self.api, self.reader, silent)
+            with self.paying(id, "writing") as api:
+                intros = introduce(api, self.reader, silent)
             with self.edit(id) as project:
                 for review, intro in zip(silent, intros, strict=True):
                     project.review(review.id).intro = Line(
@@ -198,7 +211,8 @@ class Studio:
         texts = [entry for entry in self.load(id).texts() if entry[2].line and not entry[0].posted]
         if not texts:
             return
-        voices = cast(self.api, self.reader, texts)
+        with self.paying(id, "writing") as api:
+            voices = cast(api, self.reader, texts)
         with self.edit(id) as project:
             for (review, speaker, _), voice in zip(texts, voices, strict=True):
                 self.line(project, review.id, speaker).voice = voice
@@ -207,7 +221,8 @@ class Studio:
         """Direct one line again, differently."""
         review = self.load(id).review(review_id)
         if speaker == "narrator":
-            intro = introduce(self.api, self.reader, [review])[0]
+            with self.paying(id, "writing") as api:
+                intro = introduce(api, self.reader, [review])[0]
             with self.edit(id) as project:
                 line = self.line(project, review_id, speaker)
                 line.text, line.speech, line.subtitle = intro, intro, None
@@ -219,7 +234,9 @@ class Studio:
             # The review goes along, because the owner is answering it.
             texts.append((review, "owner", review.reply))
         voice = self.line(self.load(id), review_id, speaker).voice
-        self._apply(id, texts[-1:], direct(self.api, self.reader, texts)[-1:], [voice])
+        with self.paying(id, "writing") as api:
+            speeches = direct(api, self.reader, texts)
+        self._apply(id, texts[-1:], speeches[-1:], [voice])
 
     def _apply(
         self, id: str, texts: list[tuple[Review, Speaker, Text]], speeches: list[str], voices: list[str]
@@ -253,7 +270,8 @@ class Studio:
     def record(self, id: str, review_id: str, speaker: Speaker) -> Path:
         """Record one more take of a line."""
         line = self.line(self.load(id), review_id, speaker)
-        audio, timings = self.api.speak(self.voice_model, line.voice, line.language, line.speech)
+        with self.paying(id, "recording") as api:
+            audio, timings = api.speak(self.voice_model, line.voice, line.language, line.speech)
         file = f"{review_id}-{speaker}-{line.voice}-{uuid.uuid4().hex[:8]}.mp3"
         with self.edit(id) as project:
             now = self.line(project, review_id, speaker)
@@ -285,7 +303,8 @@ class Studio:
         lines = [entry for entry in self.load(id).lines() if entry[2].language != "en" and not entry[2].subtitle]
         if not lines:
             return
-        english = translate(self.api, self.reader, [line for *_, line in lines])
+        with self.paying(id, "writing") as api:
+            english = translate(api, self.reader, [line for *_, line in lines])
         with self.edit(id) as project:
             for (review, speaker, _), text in zip(lines, english, strict=True):
                 self.line(project, review.id, speaker).subtitle = text
@@ -367,7 +386,9 @@ class Studio:
     def caption(self, id: str, reel_id: str) -> None:
         project = self.load(id)
         names = project.look_of(reel_id).names
-        text = write_caption(self.api, self.reader, self.reel_reviews(project, reel_id), names)
+        reviews = self.reel_reviews(project, reel_id)
+        with self.paying(id, "writing") as api:
+            text = write_caption(api, self.reader, reviews, names)
         with self.edit(id) as project:
             project.captions[reel_id] = text
 

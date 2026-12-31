@@ -183,6 +183,17 @@ def test_deleting_a_project_leaves_the_others(web, soup, studio):
     assert web.get(f"/api/projects/{other}").is_success
 
 
+def test_costs_add_up_also_for_what_went_wrong(web, soup, fake):
+    fake.rewrite = lambda text: "Something else"  # so tags are asked for twice, and both are paid for
+    web.post(f"/api/projects/{soup}/script")
+    line = f"/api/projects/{soup}/lines/{review_of(web, soup)['id']}/reviewer"
+    web.patch(line, json={"speech": "Ten chars."})
+    web.post(f"{line}/record")
+    web.post(f"{line}/record")
+    spent = web.get("/api/projects").json()[0]["spent"]
+    assert spent == pytest.approx({"reading": 0.01, "writing": 0.03, "recording": 0.0016})
+
+
 def test_projects_with_the_same_name_stay_apart(web):
     ids = {web.post("/api/projects", json={"name": "Šialená polievka"}).json()["id"] for _ in range(2)}
     assert ids == {"sialena-polievka", "sialena-polievka-2"}

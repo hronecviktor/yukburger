@@ -137,6 +137,7 @@ def create_app(studio: Studio, password: str | None = None) -> FastAPI:
                 "name": project.name,
                 "screenshots": len(project.screenshots),
                 "reviews": len(project.reviews),
+                "spent": project.spent.model_dump(),
                 "cover": project.screenshots[0].file if project.screenshots else None,
                 "posts": [
                     {"id": review.id, "title": review.text.strip() or review.author, "posted": review.posted}

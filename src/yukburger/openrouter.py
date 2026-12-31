@@ -1,6 +1,9 @@
 """The two OpenRouter calls yukburger makes: a question with a structured answer, and speech with word timings."""
 
 import base64
+from copy import copy
+from threading import Lock
+from typing import Self
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -22,6 +25,15 @@ class OpenRouter:
             timeout=httpx.Timeout(180, connect=10),
             transport=transport,
         )
+        self.prices: dict[str, float] = {}  # dollars for each character that a speech model reads
+        self.cost = 0.0
+        self.lock = Lock()
+
+    def meter(self) -> Self:
+        """The same connection, counting what is spent from here on."""
+        meter = copy(self)
+        meter.cost, meter.lock = 0.0, Lock()
+        return meter
 
     def ask[Answer: BaseModel](
         self, model: str, system: str, content: str | list[dict], answer: type[Answer]
@@ -38,6 +50,8 @@ class OpenRouter:
                 "provider": {"require_parameters": True},
             },
         )
+        # An answer in the wrong format costs as much as a good one.
+        self._pay((body.get("usage") or {}).get("cost") or 0.0)
         try:
             return answer.model_validate_json(body["choices"][0]["message"]["content"])
         except (KeyError, IndexError, TypeError, ValidationError) as error:
@@ -45,6 +59,7 @@ class OpenRouter:
 
     def speak(self, model: str, voice: str, language: str, text: str) -> tuple[bytes, list[Word]]:
         """Return the MP3 and the time of every word in it."""
+        price = self._price(model)
         body = self._post(
             "/audio/speech",
             {
@@ -56,14 +71,32 @@ class OpenRouter:
                 "provider": {"options": {"elevenlabs": {"language_code": language}}},
             },
         )
+        self._pay(price * len(text))
         try:
             return base64.b64decode(body["audio"]), [Word.model_validate(word) for word in body["words"]]
         except (KeyError, TypeError, ValueError) as error:
             raise OpenRouterError(f"{model} did not return audio with word timings: {error}") from error
 
+    def _pay(self, cost: float) -> None:
+        with self.lock:
+            self.cost += cost
+
+    def _price(self, model: str) -> float:
+        # The answer with the recording doesn't say what it cost, and OpenRouter only knows some seconds later.
+        if model not in self.prices:
+            body = self._send("GET", "/models", params={"output_modalities": "speech"})
+            for one in body.get("data", []):
+                self.prices[one["id"]] = float(one["pricing"]["prompt"])
+        if model not in self.prices:
+            raise OpenRouterError(f"OpenRouter has no speech model {model}.")
+        return self.prices[model]
+
     def _post(self, path: str, payload: dict) -> dict:
+        return self._send("POST", path, json=payload)
+
+    def _send(self, method: str, path: str, **request) -> dict:
         try:
-            response = self.client.post(path, json=payload)
+            response = self.client.request(method, path, **request)
         except httpx.HTTPError as error:
             raise OpenRouterError(f"Could not reach OpenRouter: {error}") from error
         try:

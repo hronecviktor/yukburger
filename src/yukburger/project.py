@@ -134,6 +134,14 @@ class Music(BaseModel):
     level: Level = "normal"
 
 
+class Spent(BaseModel):
+    """What OpenRouter charged for a project, in dollars."""
+
+    reading: float = 0.0  # the screenshots
+    writing: float = 0.0  # tags, voices, intros, subtitles and captions
+    recording: float = 0.0
+
+
 class Project(BaseModel):
     name: str
     narrator: bool = False
@@ -141,6 +149,7 @@ class Project(BaseModel):
     looks: dict[str, Look] = Field(default_factory=dict)  # of the reels that have their own, by their id
     music: Music | None = None
     captions: dict[str, str] = Field(default_factory=dict)  # the text to post with each reel, by its id
+    spent: Spent = Field(default_factory=Spent)
     screenshots: list[Screenshot] = Field(default_factory=list)
     reviews: list[Review] = Field(default_factory=list)
 
