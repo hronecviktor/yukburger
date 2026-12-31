@@ -5,6 +5,7 @@ import time
 import pytest
 import uvicorn
 from conftest import PNG, REVIEW, tone
+from PIL import Image
 from playwright.sync_api import sync_playwright
 
 from yukburger import cli
@@ -123,13 +124,25 @@ def test_reply_waits_for_the_owner_unless_shown_at_once(web, recorded, studio, s
     assert shown == [1 if at_once else 0, 1]
 
 
+def test_cover_shows_the_stars_but_not_the_reply(recorded, studio, site):
+    with sync_playwright() as playwright:
+        page = playwright.chromium.launch().new_page()
+        page.goto(f"{site}/reel.html?project={recorded}&reel={only_reel(studio, recorded)}&format=cover")
+        page.wait_for_function("window.ready")
+        stars = "[...document.querySelectorAll('.star .full')].map(star => Number(star.style.opacity))"
+        assert page.evaluate(stars) == [1, 0, 0, 0, 0]
+        assert page.evaluate("document.querySelector('.reply').style.opacity") == "0"
+        assert page.evaluate("document.querySelector('.text').style.opacity") == "1"
+
+
 def test_export_makes_a_video_and_a_picture(recorded, studio, web, site):
     reel_id = only_reel(studio, recorded)
     studio.export(recorded, reel_id, site)
     reel = studio.reel(recorded, reel_id)
-    video, picture = (studio.exported(recorded, file) for file in reel["files"])
+    video, cover, picture = (studio.exported(recorded, file) for file in reel["files"])
     assert reel["current"]
-    assert picture.read_bytes().startswith(b"\xff\xd8")
+    assert Image.open(cover).size == (1080, 1920)
+    assert Image.open(picture).size == (1080, 1350)
     report = ffmpeg("-i", str(video), "-f", "null", "-")
     assert "1080x1920" in report and "h264" in report and "aac" in report
     assert measure(video)[0] == pytest.approx(reel["seconds"], abs=0.1)
@@ -137,7 +150,7 @@ def test_export_makes_a_video_and_a_picture(recorded, studio, web, site):
     web.patch(f"/api/projects/{recorded}/look", json={"background": "onion"})
     assert not studio.reel(recorded, reel_id)["current"]
     web.delete(f"/api/projects/{recorded}/screenshots/{studio.load(recorded).screenshots[0].file}")
-    assert not video.exists() and not picture.exists()
+    assert not video.exists() and not cover.exists() and not picture.exists()
 
 
 @pytest.mark.parametrize("file", ["..%2fproject.json", "project.json", "nothing.mp4"])

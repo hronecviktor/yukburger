@@ -21,7 +21,7 @@ uv run --env-file .env yukburger serve
 2. **Reviews:** every review that was found, with its stars, language and sentiment, and the owner's reply if there is one. Fix them, reorder them or leave some out.
 3. **Script:** who says what, in which voice, with audio tags such as `[sighs]` or `[icy]`. The model may only add tags, stress and punctuation: if it changes a word of the review, the line stays without tags. You can change anything yourself. A narrator who introduces each review is optional.
 4. **Voice:** record every line that is new or changed, listen to them one by one or in a row, and record more takes until one is right. All takes are kept until you delete them.
-5. **Reel:** preview the reel and the post, and make the files: an MP4 for the reel and a JPEG for the post. Each review gets its own, or all of them share one reel and a carousel. Switches for the original screenshot, names, showing the owner's reply right away, a dark card, captions and English subtitles. It can also write the text to post, and gives you alt text.
+5. **Reel:** preview the reel and the post, and make the files: an MP4 for the reel, and JPEGs for its cover and the post. Each review gets its own, or all of them share one reel and a carousel. Switches for the original screenshot, names, showing the owner's reply right away, a dark card, captions and English subtitles. It can also write the text to post, and gives you alt text.
 
 Reviews are read in the language of the screenshot. Nothing is translated.
 

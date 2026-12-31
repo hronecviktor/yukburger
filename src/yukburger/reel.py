@@ -25,7 +25,7 @@ TAIL = 1.3  # after the last word
 SHORTEST = 3.5  # Instagram wants at least 3 seconds
 FPS = 30
 LOUDNESS = -16.0  # LUFS, about what phones play without being turned up
-RENDERER = 1  # raise this when videos come out differently, to mark the old ones as outdated
+RENDERER = 2  # raise this when videos come out differently, to mark the old ones as outdated
 
 
 class ReelError(Exception):
@@ -132,9 +132,15 @@ def _open(page: Page, url: str, width: int, height: int) -> None:
 
 
 def render(
-    url: str, reel: dict[str, Any], sound: Path, video: Path, pictures: list[Path], progress: Callable[[float], None]
+    url: str,
+    reel: dict[str, Any],
+    sound: Path,
+    video: Path,
+    cover: Path,
+    pictures: list[Path],
+    progress: Callable[[float], None],
 ) -> None:
-    """Draw the video, and one picture for each review. The url is where reel.html shows this reel."""
+    """Draw the video, its cover, and one picture for each review. The url is where reel.html shows this reel."""
     try:
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -143,6 +149,8 @@ def render(
                 for number, picture in enumerate(pictures):
                     _open(page, f"{url}&format=post&scene={number}", 1080, 1350)
                     page.screenshot(path=picture, type="jpeg", quality=93)
+                _open(page, f"{url}&format=cover", 1080, 1920)
+                page.screenshot(path=cover, type="jpeg", quality=93)
                 _open(page, f"{url}&format=reel", 1080, 1920)
                 _film(page, reel["seconds"], sound, video, progress)
             finally:

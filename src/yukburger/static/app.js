@@ -670,12 +670,17 @@ function reelPath(id) {
 // The preview: the same page that makes the video, in a frame, with the mixed sound as its clock.
 function preview(reel, data) {
   const isPost = shownFormat === "post";
+  const isCover = shownFormat === "cover";
   let scene = 0;
   const source = () => `reel.html?project=${project.id}&reel=${reel.id}&format=${shownFormat}&scene=${scene}`;
-  const frame = el("iframe", { src: source(), title: isPost ? "Preview of the post" : "Preview of the reel", className: isPost ? "post" : "" });
-  const tabs = el("div", { className: "row", role: "group", "aria-label": "Preview" }, ...["reel", "post"].map((format) =>
+  const frame = el("iframe", { src: source(), title: `Preview of the ${shownFormat}`, className: isPost ? "post" : "" });
+  const tabs = el("div", { className: "row", role: "group", "aria-label": "Preview" }, ...["reel", "cover", "post"].map((format) =>
     el("button", { className: "small", "aria-pressed": String(format === shownFormat), onclick: () => { shownFormat = format; draw(); } }, capital(format))));
   const controls = el("div", { className: "row" });
+  if (isCover) {
+    controls.append(el("span", { className: "soft small" }, "Choose this file as the cover when you upload the reel."));
+    return el("div", { className: "preview" }, tabs, frame, controls);
+  }
   if (isPost) {
     if (reel.reviews.length > 1) {
       const count = el("span", {}, `1 of ${reel.reviews.length}`);
@@ -760,7 +765,7 @@ function exportPanel(reel, data) {
     data.files.length
       ? el("ul", { className: "files" }, ...data.files.map((file) =>
           el("li", {}, el("a", { href: `/api/projects/${project.id}/exports/${file}`, download: file }, file))))
-      : el("p", { className: "soft small" }, "An MP4 for the reel, and a JPEG for the post."),
+      : el("p", { className: "soft small" }, "An MP4 for the reel, and JPEGs for its cover and the post."),
     el("div", { className: "row" }, one, all.length > 1 ? every : null));
 }
 

@@ -307,7 +307,7 @@ class Studio:
             timeline = reel.timeline(project, folder, reviews)
             # The id keeps the names apart, also when two reviews begin with the same words.
             name = id if reel_id == "all" else f"{id}-{slug(reviews[0].text)[:30].strip('-')}-{reel_id}"
-            video = f"{name}-reel.mp4"
+            video, cover = f"{name}-reel.mp4", f"{name}-cover.jpg"
             pictures = [f"{name}-post{f'-{n}' if len(reviews) > 1 else ''}.jpg" for n in range(1, len(reviews) + 1)]
             # Made in a folder of its own first, so that a failure leaves the earlier files as they were.
             exports, draft = folder / "export", folder / "export" / "draft"
@@ -315,14 +315,20 @@ class Studio:
             draft.mkdir(parents=True)
             url = f"{site}/reel.html?project={id}&reel={reel_id}"
             reel.render(
-                url, timeline, self.sound(id, reel_id), draft / video, [draft / name for name in pictures], self._report
+                url,
+                timeline,
+                self.sound(id, reel_id),
+                draft / video,
+                draft / cover,
+                [draft / picture for picture in pictures],
+                self._report,
             )
             self._delete_export(folder, reel_id)
-            for file in [video, *pictures]:
+            for file in [video, cover, *pictures]:
                 (draft / file).replace(exports / file)
             shutil.rmtree(draft)
             (exports / f"{reel_id}.txt").write_text(
-                "\n".join([reel.fingerprint(timeline), video, *pictures]), encoding="utf-8"
+                "\n".join([reel.fingerprint(timeline), video, cover, *pictures]), encoding="utf-8"
             )
         finally:
             self.rendering.release()

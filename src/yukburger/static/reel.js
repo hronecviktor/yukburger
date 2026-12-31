@@ -3,6 +3,8 @@
 
 const query = new URLSearchParams(location.search);
 const post = query.get("format") === "post";
+// The cover is a still picture of a reel: the first review with its stars, and without a reply that is still to come.
+const cover = query.get("format") === "cover";
 const HEIGHT = post ? 1350 : 1920;
 const stage = document.getElementById("stage");
 const AVATARS = ["#00695c", "#ef6c00", "#5d4037", "#ad1457", "#4527a0", "#1565c0", "#558b2f"];
@@ -110,6 +112,8 @@ function subtitleWords(line) {
 
 function area(look) {
   if (post) return { top: 60, height: HEIGHT - 120 };
+  // Profiles show only the middle of a cover, at 3:4.
+  if (cover) return { top: 280, height: 1360 };
   // Instagram puts its own buttons and texts over the top and the bottom of a reel.
   return look.captions || look.subtitles ? { top: 200, height: 980 } : { top: 230, height: 1250 };
 }
@@ -178,13 +182,20 @@ function prepare(scene, look, index, count) {
     made.textAt = line("narrator") && reviewer ? reviewer.start - 0.4 : null;
     made.ownerAt = owner ? owner.start - 0.4 : made.to;
     made.replyAt = look.reply_at_once ? made.textAt : made.ownerAt;
+    if (cover) {
+      made.textAt = null;
+      made.replyAt = look.reply_at_once ? null : Infinity;
+      made.ownerAt = Infinity;
+      made.stops = [];
+      return;
+    }
     made.stops = [
       ...(reviewer && made.text ? stops(made.text, reviewer.words, made.flow) : []),
       ...(owner && made.reply ? stops(made.reply, owner.words, made.flow) : []),
     ];
   };
 
-  if (!post && (look.captions || look.subtitles)) {
+  if (!post && !cover && (look.captions || look.subtitles)) {
     made.band = el("div", "band");
     node.append(made.band);
     made.captions = look.captions ? scene.lines.map((one) => ({ line: one, chunks: chunks(one.words, 22) })) : [];
@@ -235,7 +246,7 @@ function drawScene(made, time) {
   if (made.image) {
     boxHeight = Math.min(made.full, height);
     box.style.height = `${boxHeight}px`;
-    const y = round((made.full - boxHeight) * smooth(step(time, made.from + 1, Math.max(1, made.to - made.from - 2))));
+    const y = cover ? 0 : round((made.full - boxHeight) * smooth(step(time, made.from + 1, Math.max(1, made.to - made.from - 2))));
     made.image.style.transform = `translateY(${-y}px)`;
     state.push(y);
   } else {
@@ -287,7 +298,8 @@ try {
   const { look } = reel;
   stage.style.height = `${HEIGHT}px`;
   stage.className = `${look.background} ${look.dark ? "dark" : ""}`;
-  const chosen = post ? [reel.scenes[Number(query.get("scene") ?? 0)]] : reel.scenes;
+  const still = post || cover;
+  const chosen = still ? [reel.scenes[Number(query.get("scene") ?? 0)]] : reel.scenes;
   const scenes = chosen.map((scene, index) => prepare(scene, look, index, chosen.length));
   document.body.offsetHeight; // lays the page out, which makes the browser fetch the fonts it needs
   await document.fonts.ready;
@@ -295,7 +307,7 @@ try {
   scenes.forEach((made) => made.measure());
 
   window.seek = (time) => {
-    const now = post ? 1e6 : time;
+    const now = still ? 1e6 : time;
     const current = scenes.findLast((made) => made.scene.start <= now) ?? scenes[0];
     for (const made of scenes) made.node.style.visibility = made === current ? "visible" : "hidden";
     return drawScene(current, now).join(" ");
