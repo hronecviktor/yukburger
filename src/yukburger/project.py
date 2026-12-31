@@ -116,6 +116,7 @@ class Look(BaseModel):
     combined: bool = False  # one reel for all reviews, instead of one for each
     original: bool = False  # the screenshot itself, instead of a card drawn from the review
     names: bool = True
+    reply_at_once: bool = False  # the owner's reply is there from the start, not only when it is read
     dark: bool = False
     captions: bool = False
     subtitles: bool = False

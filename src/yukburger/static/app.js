@@ -806,6 +806,7 @@ function drawReel() {
     lookSwitch("combined", "All reviews in one reel", "and a carousel"),
     lookSwitch("original", "Show the original screenshot", "names stay visible in it"),
     lookSwitch("names", "Show names and places"),
+    lookSwitch("reply_at_once", "Show the reply right away", "instead of when the owner speaks"),
     lookSwitch("dark", "Dark card"),
     lookSwitch("captions", "Captions", "word by word"),
     lookSwitch("subtitles", "English subtitles"),

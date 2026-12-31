@@ -5,6 +5,7 @@ import time
 import pytest
 import uvicorn
 from conftest import PNG, REVIEW, tone
+from playwright.sync_api import sync_playwright
 
 from yukburger import cli
 from yukburger.reel import LOUDNESS, ffmpeg, measure
@@ -93,20 +94,38 @@ def test_quiet_and_loud_recordings_end_up_equally_loud(tmp_path):
     assert levels == pytest.approx([LOUDNESS, LOUDNESS], abs=0.5)
 
 
-def test_export_makes_a_video_and_a_picture(recorded, studio, web):
+@pytest.fixture
+def site(studio):
+    """The address of a real server, for the browser that draws."""
     server = uvicorn.Server(uvicorn.Config(create_app(studio), port=0, log_level="error"))
     thread = threading.Thread(target=server.run)
     thread.start()
-    try:
-        while not server.started:
-            time.sleep(0.05)
-        port = server.servers[0].sockets[0].getsockname()[1]
-        reel_id = only_reel(studio, recorded)
-        studio.export(recorded, reel_id, f"http://127.0.0.1:{port}")
-    finally:
-        server.should_exit = True
-        thread.join()
+    while not server.started:
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{server.servers[0].sockets[0].getsockname()[1]}"
+    server.should_exit = True
+    thread.join()
 
+
+@pytest.mark.parametrize("at_once", [False, True])
+def test_reply_waits_for_the_owner_unless_shown_at_once(web, recorded, studio, site, at_once):
+    web.patch(f"/api/projects/{recorded}/look", json={"reply_at_once": at_once})
+    reel_id = only_reel(studio, recorded)
+    owner = studio.reel(recorded, reel_id)["scenes"][0]["lines"][1]
+    with sync_playwright() as playwright:
+        page = playwright.chromium.launch().new_page()
+        page.goto(f"{site}/reel.html?project={recorded}&reel={reel_id}")
+        page.wait_for_function("window.ready")
+        shown = []
+        for moment in (0, owner["start"] + 0.5):
+            page.evaluate("time => window.seek(time)", moment)
+            shown.append(page.evaluate("Number(document.querySelector('.reply').style.opacity)"))
+    assert shown == [1 if at_once else 0, 1]
+
+
+def test_export_makes_a_video_and_a_picture(recorded, studio, web, site):
+    reel_id = only_reel(studio, recorded)
+    studio.export(recorded, reel_id, site)
     reel = studio.reel(recorded, reel_id)
     video, picture = (studio.exported(recorded, file) for file in reel["files"])
     assert reel["current"]

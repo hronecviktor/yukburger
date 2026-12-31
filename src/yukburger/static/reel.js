@@ -176,7 +176,8 @@ function prepare(scene, look, index, count) {
     made.replyHeight = made.reply?.offsetHeight ?? 0;
     // A narrator comes first, and the text waits for the reviewer.
     made.textAt = line("narrator") && reviewer ? reviewer.start - 0.4 : null;
-    made.replyAt = owner ? owner.start - 0.4 : made.to;
+    made.ownerAt = owner ? owner.start - 0.4 : made.to;
+    made.replyAt = look.reply_at_once ? made.textAt : made.ownerAt;
     made.stops = [
       ...(reviewer && made.text ? stops(made.text, reviewer.words, made.flow) : []),
       ...(owner && made.reply ? stops(made.reply, owner.words, made.flow) : []),
@@ -239,7 +240,8 @@ function drawScene(made, time) {
     state.push(y);
   } else {
     const text = made.textAt === null ? 1 : smooth(step(time, made.textAt, 0.4));
-    const reply = smooth(step(time, made.replyAt, 0.45));
+    const reply = made.replyAt === null ? 1 : smooth(step(time, made.replyAt, 0.45));
+    const answering = smooth(step(time, made.ownerAt, 0.45));
     const content = made.textHeight * text + made.replyHeight * reply;
     const view = Math.min(content, made.most);
     const y = round(scrolled(made, time, content, view));
@@ -250,7 +252,7 @@ function drawScene(made, time) {
     const above = clamp(y / 40) * 70;
     const below = clamp((content - view - y) / 40) * 70;
     made.view.style.maskImage = `linear-gradient(transparent, #000 ${round(above)}px, #000 calc(100% - ${round(below)}px), transparent)`;
-    if (made.text) made.text.style.opacity = text * (made.owner && !post ? 1 - 0.45 * reply : 1);
+    if (made.text) made.text.style.opacity = text * (made.owner && !post ? 1 - 0.45 * answering : 1);
     if (made.reply) made.reply.style.opacity = reply;
     made.box.querySelectorAll(".star").forEach((star, index) => {
       const full = index < (scene.stars ?? 0) ? step(time, scene.start + 0.3 + index * 0.11, 0.3) : 0;
@@ -258,7 +260,7 @@ function drawScene(made, time) {
       star.lastChild.style.transform = `scale(${round(pop(full))})`;
       state.push(round(full));
     });
-    state.push(round(text), round(reply), round(view), round(content), y);
+    state.push(round(text), round(reply), round(answering), round(view), round(content), y);
   }
   // The very first picture is what Instagram shows as the cover, so there the card is visible from the start.
   const come = step(time, scene.start, 0.5);

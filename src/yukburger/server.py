@@ -58,6 +58,7 @@ class LookEdit(Edit):
     combined: bool = False
     original: bool = False
     names: bool = True
+    reply_at_once: bool = False
     dark: bool = False
     captions: bool = False
     subtitles: bool = False
