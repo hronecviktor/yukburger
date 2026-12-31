@@ -18,7 +18,7 @@ Read one or more screenshots and write the script:
 uv run --env-file .env yukburger script projects/soup screenshot.png
 ```
 
-It finds every review in the screenshot, with its language, stars and sentiment, and gives the restaurant's reply its own voice. Then it adds audio tags such as `[sighs]` or `[excited]`. It can only add tags, stress and punctuation: if the model changes a word of the review, the line is left as it was.
+It finds every review in the screenshot, with its language, stars and sentiment, and gives the owner's reply its own voice. Then it adds audio tags such as `[sighs]` or `[excited]`. It can only add tags, stress and punctuation: if the model changes a word of the review, the line is left as it was.
 
 Edit `projects/soup/project.json` if you like, then record it:
 

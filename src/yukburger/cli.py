@@ -27,11 +27,13 @@ def write_script(api: OpenRouter, folder: Path, images: list[Path], model: str) 
 
     for number, review in enumerate(reviews, 1):
         stars = f"{review.stars}★" if review.stars is not None else "no stars"
-        print(f"Review {number}: {review.author or 'no name'}, {stars}, {review.language}, {review.sentiment}")
+        author = review.author or "no name"
+        place = f" about {review.place}" if review.place else ""
+        print(f"Review {number}: {author}{place}, {stars}, {review.language}, {review.sentiment}")
         if review.cut_off or (review.reply and review.reply.cut_off):
             print("  ! The text is cut off in the screenshot.")
-        if review.translated:
-            print("  ! Google translated this review.")
+        if review.translated_from:
+            print(f"  ! Google translated this from {review.translated_from}. For the original, use a new screenshot.")
     for number, line in enumerate(lines, 1):
         print(f"\nLine {number} ({line.speaker}, {line.voice}):\n  {line.speech}")
         if number - 1 in plain:
@@ -68,7 +70,7 @@ def speak(api: OpenRouter, folder: Path, only: int | None, voice: str | None, mo
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(prog="yukburger", description="Reads funny restaurant reviews aloud.")
+    parser = argparse.ArgumentParser(prog="yukburger", description="Reads funny Google Maps reviews aloud.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     script = commands.add_parser("script", help="read screenshots and write the script")

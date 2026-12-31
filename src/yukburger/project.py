@@ -9,7 +9,7 @@ Sentiment = Literal["positive", "mixed", "neutral", "negative"]
 
 
 class Reply(BaseModel):
-    """The restaurant's answer to a review."""
+    """The owner's answer to a review."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -22,6 +22,7 @@ class Reply(BaseModel):
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    place: str | None
     author: str | None
     stars: int | None
     age: str | None
@@ -29,7 +30,7 @@ class Review(BaseModel):
     language: str
     sentiment: Sentiment
     cut_off: bool
-    translated: bool
+    translated_from: str | None
     reply: Reply | None
 
 

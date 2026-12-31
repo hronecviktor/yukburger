@@ -10,6 +10,7 @@ from yukburger.project import Project
 from yukburger.script import only_directed
 
 REVIEW = {
+    "place": "Test Kitchen",
     "author": "Test Eater",
     "stars": 1,
     "age": "2 months ago",
@@ -17,7 +18,7 @@ REVIEW = {
     "language": "en",
     "sentiment": "negative",
     "cut_off": False,
-    "translated": False,
+    "translated_from": None,
     "reply": {"text": "It was gazpacho.", "language": "en", "sentiment": "negative", "cut_off": False},
 }
 TAGGED = ["[sighs] Soup was COLD... The waiter was colder", "[deadpan] It was gazpacho."]
@@ -95,6 +96,12 @@ def test_review_with_only_stars_has_no_line(tmp_path, image):
     project = Project.load(tmp_path / "p")
     assert len(project.reviews) == 1
     assert project.lines == []
+
+
+def test_translated_review_is_pointed_out(tmp_path, image, capsys):
+    fake = FakeOpenRouter(TAGGED, reviews=[REVIEW | {"translated_from": "et"}])
+    cli.write_script(fake.api, tmp_path / "p", [image], "reader")
+    assert "Google translated this from et" in capsys.readouterr().out
 
 
 def test_script_never_overwrites_a_project(tmp_path, image):

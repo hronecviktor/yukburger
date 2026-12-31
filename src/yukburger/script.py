@@ -17,7 +17,7 @@ REVIEWER_VOICES = ["liam", "jessica", "charlie", "laura", "will", "matilda"]
 OWNER_VOICE = "daniel"
 
 SYSTEM = """\
-You direct voice actors who read funny restaurant reviews aloud. You get a JSON list of lines in the order they are
+You direct voice actors who read funny Google Maps reviews aloud. You get a JSON list of lines in the order they are
 heard. Return the same lines, in the same order, marked up for the ElevenLabs v4 voice model so that they sound as
 funny as possible.
 
