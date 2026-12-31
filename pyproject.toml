@@ -1,0 +1,32 @@
+[project]
+name = "yukburger"
+version = "0.1.0"
+description = "Turns screenshots of funny Google Maps reviews into narrated Instagram posts and reels"
+requires-python = ">=3.14"
+readme = "README.md"
+dependencies = [
+    "httpx>=0.28",
+    "pydantic>=2.12",
+]
+
+[project.scripts]
+yukburger = "yukburger.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.14.0,<0.15.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

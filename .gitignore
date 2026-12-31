@@ -1,0 +1,12 @@
+__pycache__/
+*.py[codz]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+
+# Keys, and the screenshots and audio of real people's reviews
+.env
+.env.*
+/projects/
+/screenshots/
