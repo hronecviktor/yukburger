@@ -13,6 +13,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 from yukburger import cli
+from yukburger.project import Word
 from yukburger.reel import LOUDNESS, ffmpeg, measure
 from yukburger.server import create_app
 
@@ -194,6 +195,32 @@ def test_reply_waits_for_the_owner_unless_shown_at_once(web, recorded, studio, s
             page.evaluate("time => window.seek(time)", moment)
             shown.append(page.evaluate("Number(document.querySelector('.reply').style.opacity)"))
     assert shown == [1 if at_once else 0, 1]
+
+
+@pytest.mark.parametrize("as_read", [False, True])
+def test_words_wait_until_they_are_read_only_if_asked(web, recorded, studio, site, as_read):
+    with studio.edit(recorded) as project:
+        said = REVIEW["text"].split()[:-1]  # the emoji isn't
+        words = [Word(text=word, start=number / 10, end=number / 10 + 0.1) for number, word in enumerate(said)]
+        project.reviews[0].line.takes[0].words = words
+    web.patch(f"/api/projects/{recorded}/look", json={"as_read": as_read})
+    reel_id = only_reel(studio, recorded)
+    start = studio.reel(recorded, reel_id)["scenes"][0]["lines"][0]["start"]
+    with sync_playwright() as playwright:
+        page = playwright.chromium.launch().new_page()
+
+        def visible(time, format="reel"):
+            page.goto(f"{site}/reel.html?project={recorded}&reel={reel_id}&format={format}")
+            page.wait_for_function("window.ready")
+            page.evaluate("time => window.seek(time)", time)
+            words = "[...document.querySelectorAll('.text span')].filter(word => word.style.opacity !== '0')"
+            return page.evaluate(f"{words}.map(word => word.textContent)")
+
+        whole = REVIEW["text"].split()
+        assert visible(0) == ([] if as_read else whole)
+        assert visible(start + 0.21) == (whole[:3] if as_read else whole)
+        assert visible(start + 0.95) == whole
+        assert visible(0, "post") == visible(0, "cover") == whole
 
 
 def test_cover_shows_the_stars_but_not_the_reply(recorded, studio, site):

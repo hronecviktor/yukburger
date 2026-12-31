@@ -119,6 +119,7 @@ class Look(BaseModel):
     original: bool = False  # the screenshot itself, instead of a card drawn from the review
     names: bool = True
     reply_at_once: bool = False  # the owner's reply is there from the start, not only when it is read
+    as_read: bool = False  # each word appears when it is spoken, so that the text doesn't give away the joke
     dark: bool = False
     captions: bool = False
     subtitles: bool = False

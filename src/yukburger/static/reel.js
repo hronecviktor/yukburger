@@ -40,9 +40,9 @@ function star() {
   return el("div", "star", shape("empty"), shape("full"));
 }
 
-// Text with every word in a span, to find out where it stands.
+// Text with every word in a span, to find out where it stands. What isn't said, such as emoji, is a mark.
 function spans(text) {
-  return text.split(/(\s+)/).map((piece) => (isWord(piece) ? el("span", "", piece) : piece));
+  return text.split(/(\s+)/).map((piece) => (piece.trim() ? el("span", isWord(piece) ? "word" : "mark", piece) : piece));
 }
 
 function buildCard(scene) {
@@ -59,19 +59,20 @@ function buildCard(scene) {
   const flow = el("div", "flow");
   let text = null;
   let reply = null;
+  let replyText = null;
   if (scene.text.trim()) {
     text = el("p", "text", ...spans(scene.text));
     text.lang = scene.language;
     flow.append(text);
   }
   if (scene.reply) {
-    const words = el("p", "", ...spans(scene.reply));
-    words.lang = scene.reply_language;
-    reply = el("div", "reply", el("div", "", el("h2", "", "Response from the owner"), words));
+    replyText = el("p", "", ...spans(scene.reply));
+    replyText.lang = scene.reply_language;
+    reply = el("div", "reply", el("div", "", el("h2", "", "Response from the owner"), replyText));
     flow.append(reply);
   }
   const view = el("div", "view", flow);
-  return { box: el("div", "card", head, view), head, view, flow, text, reply };
+  return { box: el("div", "card", head, view), head, view, flow, text, reply, replyText };
 }
 
 function chunks(words, letters) {
@@ -132,7 +133,7 @@ function fit(card, room) {
 
 // When each line of a text should be in view, going by the words that are spoken.
 function stops(node, spoken, flow) {
-  const shown = [...node.querySelectorAll("span")];
+  const shown = [...node.querySelectorAll(".word")];
   const words = spoken.filter((word) => isWord(word.text));
   if (!shown.length) return [];
   const top = flow.getBoundingClientRect().top;
@@ -144,6 +145,25 @@ function stops(node, spoken, flow) {
     if (!found.length || y > found.at(-1).y + 1) found.push({ time: word.start, y });
   });
   return found;
+}
+
+// When each word of a text appears if that is when it is spoken, and how much taller each new line makes the text.
+function appearing(node, spoken) {
+  const words = spoken.filter((word) => isWord(word.text));
+  const count = node.querySelectorAll(".word").length;
+  if (!words.length || !count) return null;
+  const pieces = [...node.querySelectorAll("span")];
+  const scale = node.getBoundingClientRect().height / node.offsetHeight;
+  const lines = [];
+  let number = 0;
+  let time = words[0].start;
+  const shown = pieces.map((piece) => {
+    if (piece.className === "word") time = words[Math.floor((number++ * words.length) / count)].start;
+    const y = piece.getBoundingClientRect().top / scale;
+    if (!lines.length || y > lines.at(-1).y + 10) lines.push({ y, time, more: lines.length ? y - lines.at(-1).y : 0 });
+    return { piece, time };
+  });
+  return { node, shown, lines, full: node.offsetHeight, least: node.offsetHeight - (lines.at(-1).y - lines[0].y) };
 }
 
 function prepare(scene, look, index, count) {
@@ -188,6 +208,12 @@ function prepare(scene, look, index, count) {
       made.ownerAt = Infinity;
       made.stops = [];
       return;
+    }
+    if (look.as_read && !post) {
+      made.appearing = [
+        made.text && reviewer ? appearing(made.text, reviewer.words) : null,
+        made.reply && owner && !look.reply_at_once ? appearing(made.replyText, owner.words) : null,
+      ];
     }
     made.stops = [
       ...(reviewer && made.text ? stops(made.text, reviewer.words, made.flow) : []),
@@ -239,6 +265,21 @@ function drawBand(made, time, state) {
   made.band.replaceChildren(...parts);
 }
 
+// Shows the words that have been spoken, and returns how much of the height is still missing.
+function appear(text, time, state) {
+  if (!text) return 0;
+  const height = text.lines.reduce((sum, line) => sum + line.more * smooth(step(time, line.time - 0.3, 0.3)), text.least);
+  let seen = 0;
+  for (const { piece, time: at } of text.shown) {
+    const visible = round(step(time, at - 0.08, 0.12));
+    piece.style.opacity = visible;
+    seen += visible;
+  }
+  text.node.style.height = `${round(height)}px`;
+  state.push(round(seen), round(height));
+  return text.full - height;
+}
+
 function drawScene(made, time) {
   const { scene, box, top, height } = made;
   const state = [scene.start];
@@ -253,7 +294,8 @@ function drawScene(made, time) {
     const text = made.textAt === null ? 1 : smooth(step(time, made.textAt, 0.4));
     const reply = made.replyAt === null ? 1 : smooth(step(time, made.replyAt, 0.45));
     const answering = smooth(step(time, made.ownerAt, 0.45));
-    const content = made.textHeight * text + made.replyHeight * reply;
+    const [unread, unanswered] = (made.appearing ?? []).map((one) => appear(one, time, state));
+    const content = (made.textHeight - (unread ?? 0)) * text + (made.replyHeight - (unanswered ?? 0)) * reply;
     const view = Math.min(content, made.most);
     const y = round(scrolled(made, time, content, view));
     boxHeight = made.around + view;

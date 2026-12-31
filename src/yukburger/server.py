@@ -60,6 +60,7 @@ class LookEdit(Edit):
     original: bool = False
     names: bool = True
     reply_at_once: bool = False
+    as_read: bool = False
     dark: bool = False
     captions: bool = False
     subtitles: bool = False

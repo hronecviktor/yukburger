@@ -925,6 +925,7 @@ function drawReel() {
     lookSwitch(reel, "original", "Show the original screenshot", "names stay visible in it"),
     lookSwitch(reel, "names", "Show names and places"),
     lookSwitch(reel, "reply_at_once", "Show the reply right away", "instead of when the owner speaks"),
+    lookSwitch(reel, "as_read", "Show the text as it is read", "word by word, not in an original screenshot"),
     lookSwitch(reel, "dark", "Dark card"),
     lookSwitch(reel, "captions", "Captions", "word by word"),
     lookSwitch(reel, "subtitles", "English subtitles"),
