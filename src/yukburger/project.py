@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Sentiment = Literal["positive", "mixed", "neutral", "negative"]
 Speaker = Literal["narrator", "reviewer", "owner"]
+Background = Literal["mustard", "ketchup", "pickle", "onion", "bun"]
 
 
 class Word(BaseModel):
@@ -52,6 +53,7 @@ class Line(BaseModel):
     speech: str
     takes: list[Take] = Field(default_factory=list)
     take: str | None = None
+    subtitle: str | None = None  # the line in English
 
     @property
     def chosen(self) -> Take | None:
@@ -108,9 +110,23 @@ class Screenshot(BaseModel):
     read: bool = False
 
 
+class Look(BaseModel):
+    """How the reels and posts of a project look."""
+
+    combined: bool = False  # one reel for all reviews, instead of one for each
+    original: bool = False  # the screenshot itself, instead of a card drawn from the review
+    names: bool = True
+    dark: bool = False
+    captions: bool = False
+    subtitles: bool = False
+    background: Background = "mustard"
+
+
 class Project(BaseModel):
     name: str
     narrator: bool = False
+    look: Look = Field(default_factory=Look)
+    captions: dict[str, str] = Field(default_factory=dict)  # the text to post with each reel, by its id
     screenshots: list[Screenshot] = Field(default_factory=list)
     reviews: list[Review] = Field(default_factory=list)
 

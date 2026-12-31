@@ -108,12 +108,27 @@ input[type=radio] { width: 1.1rem; height: 1.1rem; accent-color: var(--pickle); 
 .tags { display: flex; flex-wrap: wrap; gap: .3rem; }
 .tags button { padding: .1rem .5rem; font-size: .8125rem; border-color: transparent; background: color-mix(in srgb, var(--mustard) 45%, transparent); }
 
+.stack { display: grid; gap: .75rem; min-width: 0; align-content: start; justify-items: start; }
+.stack > :is(label:not(.check), .speech, .row.between, .alt, .stack, .files, div) { width: 100%; }
+.reel { display: grid; grid-template-columns: 22rem minmax(0, 1fr); gap: 2rem; align-items: start; }
+.reel > .stack { gap: 1.75rem; }
+.preview { display: grid; gap: .75rem; position: sticky; top: 1rem; }
+.preview iframe { width: 100%; aspect-ratio: 9 / 16; border: 0; border-radius: 10px; background: #000; }
+.preview iframe.post { aspect-ratio: 4 / 5; }
+.preview input[type=range] { flex: 1 1 8rem; accent-color: var(--pickle); min-width: 0; }
+.clock { font-variant-numeric: tabular-nums; }
+[aria-pressed=true] { background: var(--ink); color: var(--table); }
+.files { margin: 0; padding-left: 1.1rem; }
+.alt { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
+
 .bar { position: sticky; bottom: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .75rem 1.5rem; padding: .9rem 1.25rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 -4px 16px rgb(0 0 0 / .08); }
 #message { position: fixed; inset: auto 1rem 1rem; max-width: 40rem; margin: 0 auto; padding: .8rem 1rem; border-radius: 8px; background: var(--ketchup); color: var(--table); display: flex; justify-content: space-between; gap: 1rem; z-index: 2; }
 #message button { background: transparent; border-color: currentColor; padding: .1rem .6rem; }
 @media (max-width: 40rem) {
   .review { grid-template-columns: 1fr; }
   .review > a img { max-height: 14rem; object-position: top; }
+  .reel { grid-template-columns: 1fr; }
+  .preview { position: static; }
   .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   nav { margin-left: 0; width: 100%; }
   nav a { padding: .4rem .6rem; }

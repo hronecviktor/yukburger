@@ -11,7 +11,8 @@ from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from yukburger.openrouter import OpenRouterError
-from yukburger.project import Line, Project, Sentiment, Speaker, Text
+from yukburger.project import Background, Line, Project, Sentiment, Speaker, Text
+from yukburger.reel import ReelError
 from yukburger.script import VOICES, only_directed
 from yukburger.studio import Studio, outdated
 
@@ -50,6 +51,17 @@ class LineEdit(Edit):
     voice: str = ""
     speech: str = ""
     take: str = ""
+    subtitle: str | None = None
+
+
+class LookEdit(Edit):
+    combined: bool = False
+    original: bool = False
+    names: bool = True
+    dark: bool = False
+    captions: bool = False
+    subtitles: bool = False
+    background: Background = "mustard"
 
 
 def show_line(line: Line) -> dict[str, Any]:
@@ -95,7 +107,8 @@ def create_app(studio: Studio) -> FastAPI:
         return JSONResponse({"detail": str(error)}, 400)
 
     @app.exception_handler(OpenRouterError)
-    async def failed(request: Request, error: OpenRouterError):
+    @app.exception_handler(ReelError)
+    async def failed(request: Request, error: Exception):
         return JSONResponse({"detail": str(error)}, 502)
 
     @app.get("/api/voices")
@@ -216,6 +229,51 @@ def create_app(studio: Studio) -> FastAPI:
     def delete_take(id: str, file: str) -> dict:
         studio.delete_take(id, file)
         return show(id, studio.load(id))
+
+    @app.patch("/api/projects/{id}/look")
+    def edit_look(id: str, edit: LookEdit) -> dict:
+        with studio.edit(id) as project:
+            edit.apply(project.look)
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/subtitles")
+    def subtitles(id: str) -> dict:
+        studio.subtitle(id)
+        return show(id, studio.load(id))
+
+    @app.get("/api/projects/{id}/reels/{reel_id}")
+    def reel(id: str, reel_id: str) -> dict:
+        return studio.reel(id, reel_id)
+
+    @app.get("/api/projects/{id}/reels/{reel_id}/sound")
+    def sound(id: str, reel_id: str) -> FileResponse:
+        # Not cached, because the address stays the same when the sound changes.
+        return FileResponse(studio.sound(id, reel_id), media_type="audio/wav", headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/projects/{id}/reels/{reel_id}/caption")
+    def write_caption(id: str, reel_id: str) -> dict:
+        studio.caption(id, reel_id)
+        return studio.reel(id, reel_id)
+
+    @app.patch("/api/projects/{id}/reels/{reel_id}")
+    def edit_caption(id: str, reel_id: str, caption: Annotated[str, Body(embed=True)]) -> dict:
+        with studio.edit(id) as project:
+            studio.reel_reviews(project, reel_id)
+            project.captions[reel_id] = caption
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/reels/{reel_id}/export")
+    def export(id: str, reel_id: str, request: Request) -> dict:
+        studio.export(id, reel_id, str(request.base_url).rstrip("/"))
+        return studio.reel(id, reel_id)
+
+    @app.get("/api/progress")
+    def progress() -> float:
+        return studio.progress
+
+    @app.get("/api/projects/{id}/exports/{file}")
+    def exported(id: str, file: str) -> FileResponse:
+        return FileResponse(studio.exported(id, file), filename=file, headers={"Cache-Control": "no-store"})
 
     app.mount("/", StaticFiles(directory=STATIC, html=True))
     return app

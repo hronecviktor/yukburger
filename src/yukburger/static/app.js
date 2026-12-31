@@ -1,11 +1,11 @@
-// The page: a list of projects, and four steps for each. Texts from reviews only ever reach the page as text,
+// The page: a list of projects, and five steps for each. Texts from reviews only ever reach the page as text,
 // never as HTML.
 
 const top_ = document.getElementById("top");
 const page = document.getElementById("page");
 const message = document.getElementById("message");
 
-const STEPS = { screenshots: "Screenshots", reviews: "Reviews", script: "Script", voice: "Voice" };
+const STEPS = { screenshots: "Screenshots", reviews: "Reviews", script: "Script", voice: "Voice", reel: "Reel" };
 const TAGS = ["deadpan", "sighs", "sarcastic", "annoyed", "excited", "whispers", "laughs", "icy", "furious", "short pause", "long pause"];
 const SENTIMENTS = ["positive", "mixed", "neutral", "negative"];
 const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
@@ -146,6 +146,7 @@ function go(id, step) {
 
 async function open() {
   stop();
+  leaveReel();
   document.activeElement?.blur();
   await saves;
   const { id } = place();
@@ -186,7 +187,7 @@ function drawTop() {
 function draw() {
   refreshers = [];
   drawTop();
-  page.replaceChildren(...{ screenshots: drawScreenshots, reviews: drawReviews, script: drawScript, voice: drawVoice }[place().step]());
+  page.replaceChildren(...{ screenshots: drawScreenshots, reviews: drawReviews, script: drawScript, voice: drawVoice, reel: drawReel }[place().step]());
 }
 
 // ---- Projects
@@ -618,6 +619,7 @@ function drawVoice() {
     });
   } });
   const all = el("button", { "data-play": "all", onclick: () => (playlist.length ? stop() : play(chosenFiles())) }, "Play all");
+  const next = el("button", { className: "main", onclick: () => go(project.id, "reel") }, "Go to the reel");
   const refresh = () => {
     const todo = missing();
     const letters = todo.reduce((sum, { line }) => sum + line.speech.length, 0);
@@ -628,6 +630,7 @@ function drawVoice() {
     record.hidden = !todo.length;
     if (!busy) record.textContent = `Record ${many(todo.length, "line")}`;
     all.disabled = !chosenFiles().length;
+    next.hidden = todo.length > 0 || written > 0;
   };
   refresh();
   refreshers.push(refresh);
@@ -637,8 +640,190 @@ function drawVoice() {
       el("article", { className: "review" },
         el("a", { href: shotUrl(review.screenshot), target: "_blank" }, el("img", { src: shotUrl(review.screenshot), alt: "Screenshot of the review" })),
         el("div", { className: "parts" }, ...lines.filter((entry) => entry.review === review).map(voiceCard)))),
-    el("div", { className: "bar" }, status, el("div", { className: "row" }, all, record)),
+    el("div", { className: "bar" }, status, el("div", { className: "row" }, all, record, next)),
   ];
+}
+
+// ---- Step 5: reel
+
+const BACKGROUNDS = ["mustard", "ketchup", "pickle", "onion", "bun"];
+const sound = new Audio();
+let reelId = null; // which reel is shown, "all" for the combined one
+let shownFormat = "reel";
+let reelView = 0; // counts up when the screen is left or redrawn, so that late answers don't end up on it
+
+function reelsOf() {
+  const used = project.reviews.filter((review) => review.include);
+  if (project.look.combined) return used.length ? [{ id: "all", title: "All reviews", reviews: used }] : [];
+  return used.map((review, index) => ({ id: review.id, title: `${index + 1}. ${review.text.trim() || review.author || "Only stars"}`, reviews: [review] }));
+}
+
+function leaveReel() {
+  sound.pause();
+  reelView++;
+}
+
+function reelPath(id) {
+  return `/projects/${project.id}/reels/${id}`;
+}
+
+// The preview: the same page that makes the video, in a frame, with the mixed sound as its clock.
+function preview(reel, data) {
+  const isPost = shownFormat === "post";
+  let scene = 0;
+  const source = () => `reel.html?project=${project.id}&reel=${reel.id}&format=${shownFormat}&scene=${scene}`;
+  const frame = el("iframe", { src: source(), title: isPost ? "Preview of the post" : "Preview of the reel", className: isPost ? "post" : "" });
+  const tabs = el("div", { className: "row", role: "group", "aria-label": "Preview" }, ...["reel", "post"].map((format) =>
+    el("button", { className: "small", "aria-pressed": String(format === shownFormat), onclick: () => { shownFormat = format; draw(); } }, capital(format))));
+  const controls = el("div", { className: "row" });
+  if (isPost) {
+    if (reel.reviews.length > 1) {
+      const count = el("span", {}, `1 of ${reel.reviews.length}`);
+      const turn = (by) => () => {
+        scene = (scene + by + reel.reviews.length) % reel.reviews.length;
+        frame.src = source();
+        count.textContent = `${scene + 1} of ${reel.reviews.length}`;
+      };
+      controls.append(el("button", { className: "small", onclick: turn(-1) }, "Previous"), count, el("button", { className: "small", onclick: turn(1) }, "Next"));
+    }
+    return el("div", { className: "preview" }, tabs, frame, controls);
+  }
+  sound.src = `/api${reelPath(reel.id)}/sound?${Date.now()}`;
+  const slider = el("input", { type: "range", id: "seek", min: 0, max: data.seconds, step: 0.01, value: 0, "aria-label": "Position" });
+  const clock = el("span", { className: "soft small clock" });
+  const button = el("button", { onclick: () => (sound.paused ? sound.play().catch((error) => error.name !== "AbortError" && say("The sound can't be played.")) : sound.pause()) }, "Play");
+  const mine = reelView;
+  const show = () => {
+    frame.contentWindow?.seek?.(sound.currentTime);
+    slider.value = sound.currentTime;
+    clock.textContent = `${sound.currentTime.toFixed(1)} / ${data.seconds.toFixed(1)} s`;
+  };
+  const tick = () => {
+    if (mine !== reelView) return;
+    show();
+    if (!sound.paused) requestAnimationFrame(tick);
+  };
+  sound.onplay = () => { button.textContent = "Pause"; tick(); };
+  sound.onpause = () => (button.textContent = "Play");
+  sound.onseeked = tick;
+  slider.addEventListener("input", () => (sound.currentTime = Number(slider.value)));
+  show();
+  controls.append(button, slider, clock);
+  return el("div", { className: "preview" }, tabs, frame, controls);
+}
+
+function lookSwitch(key, label, hint) {
+  const id = `look-${key}`;
+  return el("label", { className: "check", htmlFor: id },
+    el("input", { type: "checkbox", id, checked: project.look[key], onchange: (event) => save("/look", { [key]: event.target.checked }).then(draw) }),
+    el("span", {}, label, hint ? el("span", { className: "soft small" }, ` ${hint}`) : null));
+}
+
+function subtitleFields(reel) {
+  const lines = heardLines().filter(({ review, line }) => reel.reviews.some((one) => one.id === review.id) && line.language !== "en");
+  if (!project.look.subtitles) return null;
+  if (!lines.length) return el("p", { className: "soft small" }, "This reel is in English already, so it gets no subtitles.");
+  const missing = heardLines().filter(({ line }) => line.language !== "en" && !line.subtitle).length;
+  const button = el("button", { className: "paid", onclick: () => run(button, "Translating…", () => call("POST", `/projects/${project.id}/subtitles`)) },
+    `Write subtitles for ${many(missing, "line")}`);
+  return el("div", { className: "stack" }, ...lines.filter(({ line }) => line.subtitle).map(({ review, speaker, line }) => {
+    const id = `sub-${review.id}-${speaker}`;
+    const box = speechBox(id, `Subtitle for ${nameOf(review, speaker)}`, line.subtitle, (value) =>
+      save(`/lines/${review.id}/${speaker}`, { subtitle: value.trim() || null }).then(draw));
+    return el("div", {}, el("span", { className: "soft small" }, `Subtitle for ${nameOf(review, speaker)}`), box.box);
+  }), missing ? button : null);
+}
+
+function exportPanel(reel, data) {
+  const all = reelsOf();
+  const make = (button, reels) => run(button, "Starting…", async () => {
+    const timer = { done: 0 };
+    const poll = setInterval(async () => {
+      const progress = await call("GET", "/progress").catch(() => 0);
+      const which = reels.length > 1 ? `${timer.done + 1} of ${reels.length}, ` : "";
+      if (timer.done < reels.length) button.textContent = `Making ${which}${Math.round(progress * 100)}%`;
+    }, 700);
+    try {
+      for (const one of reels) {
+        await call("POST", `${reelPath(one.id)}/export`);
+        timer.done++;
+      }
+    } finally {
+      clearInterval(poll);
+    }
+  });
+  const one = el("button", { className: "main", onclick: () => make(one, [reel]) }, data.files.length ? "Make it again" : "Make the video and post");
+  const every = el("button", { className: "paid", onclick: () => make(every, all) }, `Make all ${all.length}`);
+  return el("section", { className: "stack" },
+    el("h2", {}, "Files"),
+    data.files.length && !data.current ? el("p", { className: "note" }, "Something has changed since these were made.") : null,
+    data.files.length
+      ? el("ul", { className: "files" }, ...data.files.map((file) =>
+          el("li", {}, el("a", { href: `/api/projects/${project.id}/exports/${file}`, download: file }, file))))
+      : el("p", { className: "soft small" }, "An MP4 for the reel, and a JPEG for the post."),
+    el("div", { className: "row" }, one, all.length > 1 ? every : null));
+}
+
+function captionPanel(reel, data) {
+  const { box, area, repaint } = speechBox("caption", "Caption", data.caption, (value) => save(`/reels/${reel.id}`, { caption: value }));
+  const write = el("button", { className: "small paid", onclick: () => run(write, "Writing…", async () => {
+    const answer = await call("POST", `${reelPath(reel.id)}/caption`);
+    area.value = answer.caption;
+    repaint();
+  }) }, data.caption ? "Write another" : "Write a caption");
+  const copy = (text) => el("button", { className: "small", onclick: async (event) => {
+    const button = event.target;
+    try {
+      await navigator.clipboard.writeText(text());
+      button.textContent = "Copied";
+    } catch {
+      say("The browser didn't allow copying. Select the text and copy it yourself.");
+    }
+  } }, "Copy");
+  return el("section", { className: "stack" },
+    el("div", { className: "row between" }, el("h2", {}, "Caption"), el("div", { className: "row" }, write, copy(() => area.value))),
+    box,
+    el("h2", {}, "Alt text for the post"),
+    ...data.alt.map((text) => el("div", { className: "alt" }, el("p", { className: "small" }, text), copy(() => text))));
+}
+
+function drawReel() {
+  const reels = reelsOf();
+  if (!reels.length) {
+    return [el("p", {}, "There are no reviews to show yet. ", el("a", { href: `#/${project.id}/reviews` }, "Go to the reviews"))];
+  }
+  const reel = reels.find((one) => one.id === reelId) ?? reels[0];
+  reelId = reel.id;
+  leaveReel();
+  const mine = reelView;
+  const left = el("div", {}, el("p", { className: "soft" }, "Loading the preview…"));
+  const right = el("div", { className: "stack" });
+  const unrecorded = heardLines().filter(({ review, line }) => reel.reviews.some((one) => one.id === review.id) && !line.recorded).length;
+  const settings = el("section", { className: "stack" },
+    reels.length > 1 ? field("Reel", "which", el("select", { onchange: (event) => { reelId = event.target.value; draw(); } },
+      ...reels.map((one) => el("option", { value: one.id, selected: one === reel }, one.title.length > 60 ? `${one.title.slice(0, 60)}…` : one.title)))) : null,
+    el("h2", {}, "Look of the whole project"),
+    lookSwitch("combined", "All reviews in one reel", "and a carousel"),
+    lookSwitch("original", "Show the original screenshot", "names stay visible in it"),
+    lookSwitch("names", "Show names and places"),
+    lookSwitch("dark", "Dark card"),
+    lookSwitch("captions", "Captions", "word by word"),
+    lookSwitch("subtitles", "English subtitles"),
+    subtitleFields(reel),
+    field("Background", "background", el("select", { onchange: (event) => save("/look", { background: event.target.value }).then(draw) },
+      ...BACKGROUNDS.map((name) => el("option", { value: name, selected: name === project.look.background }, capital(name))))));
+  right.append(settings);
+  if (unrecorded) {
+    right.prepend(el("p", { className: "note" }, `${many(unrecorded, "line")} changed or not recorded yet. `, el("a", { href: `#/${project.id}/voice` }, "Go to the voices")));
+  }
+  call("GET", reelPath(reel.id)).then((data) => {
+    if (mine !== reelView) return;
+    left.replaceChildren(preview(reel, data));
+    right.append(exportPanel(reel, data), captionPanel(reel, data));
+  }).catch((error) => {
+    if (mine === reelView) left.replaceChildren(el("p", { className: "note" }, error.message));
+  });
+  return [el("div", { className: "reel" }, left, right)];
 }
 
 // ---- Start

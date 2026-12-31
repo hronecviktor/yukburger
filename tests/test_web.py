@@ -1,5 +1,5 @@
 import pytest
-from conftest import PNG, REPLY, REVIEW
+from conftest import MP3, PNG, REPLY, REVIEW
 
 from yukburger import cli
 
@@ -140,7 +140,7 @@ def test_speak_records_only_what_is_new_or_changed(web, soup, studio, fake):
     cli.speak(studio, soup, 2, "bill")
     takes = studio.load(soup).reviews[0].reply.line.takes
     assert [take.voice for take in takes] == ["daniel", "bill"]
-    assert all((studio.folder(soup) / take.file).read_bytes() == b"mp3" for take in takes)
+    assert all((studio.folder(soup) / take.file).read_bytes() == MP3 for take in takes)
 
 
 def test_new_take_is_used_until_another_is_picked(web, soup):
@@ -167,7 +167,7 @@ def test_recordings_can_be_heard_and_deleted(web, soup, studio):
     first = web.post(f"{line}/record").json()["reviews"][0]["reply"]["line"]["take"]
     second = web.post(f"{line}/record").json()["reviews"][0]["reply"]["line"]["take"]
     takes = f"/api/projects/{soup}/takes"
-    assert web.get(f"{takes}/{second}").content == b"mp3"
+    assert web.get(f"{takes}/{second}").content == MP3
     after = web.delete(f"{takes}/{second}").json()["reviews"][0]["reply"]["line"]
     assert after["take"] == first
     assert not (studio.folder(soup) / second).exists()

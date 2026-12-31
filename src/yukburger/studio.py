@@ -1,6 +1,7 @@
 """The steps from screenshots to recordings. The command line and the web page both work through this."""
 
 import re
+import shutil
 import unicodedata
 import uuid
 from collections.abc import Iterator
@@ -8,7 +9,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
+from yukburger import reel
 from yukburger.openrouter import OpenRouter
 from yukburger.project import Line, Project, Reply, Review, Screenshot, Speaker, Take, Text
 from yukburger.reading import image_type, read_reviews, trim
@@ -18,7 +21,9 @@ from yukburger.script import (
     REVIEWER_VOICES,
     direct,
     introduce,
+    translate,
     words,
+    write_caption,
 )
 
 READER = "anthropic/claude-sonnet-5.6"
@@ -44,6 +49,8 @@ class Studio:
         self.reader = reader
         self.voice_model = voice_model
         self.lock = Lock()
+        self.rendering = Lock()
+        self.progress = 0.0
 
     def folder(self, id: str) -> Path:
         # Names come from the web page too, so one like "../x" must not lead out of the projects folder.
@@ -96,6 +103,9 @@ class Studio:
             project.reviews = [review for review in project.reviews if review.screenshot != file]
             for name in [file, *(take.file for review in gone for line in review.lines() for take in line.takes)]:
                 (self.folder(id) / name).unlink(missing_ok=True)
+            for review in gone:
+                self._delete_export(self.folder(id), review.id)
+                project.captions.pop(review.id, None)
 
     def read(self, id: str) -> None:
         """Read the reviews in every screenshot that hasn't been read yet."""
@@ -153,7 +163,8 @@ class Studio:
         if speaker == "narrator":
             intro = introduce(self.api, self.reader, [review])[0]
             with self.edit(id) as project:
-                self.line(project, review_id, speaker).speech = intro
+                line = self.line(project, review_id, speaker)
+                line.text, line.speech, line.subtitle = intro, intro, None
             return
         texts: list[tuple[Review, Speaker, Text]] = [(review, "reviewer", review)]
         if speaker == "owner":
@@ -172,6 +183,8 @@ class Studio:
                 # The text may have been edited while the model was busy. The line keeps the wording it was written
                 # for, so it then shows up as outdated.
                 if target.line:
+                    if target.line.text != text.text:
+                        target.line.subtitle = None
                     target.line.text, target.line.language, target.line.speech = text.text, text.language, speech
                 else:
                     voice = voices[review.id] if speaker == "reviewer" else OWNER_VOICE
@@ -218,3 +231,116 @@ class Studio:
                 if any(take.file == file for take in line.takes):
                     return line
         raise LookupError(f"There is no recording {file}.")
+
+    def subtitle(self, id: str) -> None:
+        """Translate the lines that aren't in English and have no subtitles yet."""
+        lines = [entry for entry in self.load(id).lines() if entry[2].language != "en" and not entry[2].subtitle]
+        if not lines:
+            return
+        english = translate(self.api, self.reader, [line for *_, line in lines])
+        with self.edit(id) as project:
+            for (review, speaker, _), text in zip(lines, english, strict=True):
+                self.line(project, review.id, speaker).subtitle = text
+
+    # A reel is known by the id of its review, or as "all" when it combines them.
+
+    @staticmethod
+    def reels(project: Project) -> dict[str, list[Review]]:
+        used = [review for review in project.reviews if review.include]
+        if project.look.combined:
+            return {"all": used} if used else {}
+        return {review.id: [review] for review in used}
+
+    def reel_reviews(self, project: Project, reel_id: str) -> list[Review]:
+        try:
+            return self.reels(project)[reel_id]
+        except KeyError:
+            raise LookupError(f"There is no reel {reel_id}.") from None
+
+    def reel(self, id: str, reel_id: str) -> dict[str, Any]:
+        """The timeline of a reel, with the text to post and the files that were made of it."""
+        project = self.load(id)
+        folder = self.folder(id)
+        reviews = self.reel_reviews(project, reel_id)
+        timeline = reel.timeline(project, folder, reviews)
+        mark = folder / "export" / f"{reel_id}.txt"
+        made = mark.read_text(encoding="utf-8").splitlines() if mark.is_file() else []
+        return timeline | {
+            "caption": project.captions.get(reel_id, ""),
+            "alt": [reel.alt_text(review, project.look.names) for review in reviews],
+            "files": made[1:],
+            "current": made[:1] == [reel.fingerprint(timeline)],
+        }
+
+    def sound(self, id: str, reel_id: str) -> Path:
+        """The sound of a reel, mixed again only when it has changed."""
+        project = self.load(id)
+        folder = self.folder(id)
+        timeline = reel.timeline(project, folder, self.reel_reviews(project, reel_id))
+        lines = [(line["file"], line["start"]) for scene in timeline["scenes"] for line in scene["lines"]]
+        name = f"{reel_id}-{reel.fingerprint({'lines': lines, 'seconds': timeline['seconds']})}.wav"
+        mixes = folder / "mix"
+        mixes.mkdir(exist_ok=True)
+        if not (mixes / name).exists():
+            for old in mixes.glob(f"{reel_id}-*"):
+                old.unlink(missing_ok=True)
+            draft = mixes / f"{uuid.uuid4().hex}.wav"
+            reel.mix(timeline, folder, draft)
+            draft.replace(mixes / name)
+        return mixes / name
+
+    def caption(self, id: str, reel_id: str) -> None:
+        project = self.load(id)
+        text = write_caption(self.api, self.reader, self.reel_reviews(project, reel_id), project.look.names)
+        with self.edit(id) as project:
+            project.captions[reel_id] = text
+
+    def export(self, id: str, reel_id: str, site: str) -> None:
+        """Make the video and pictures of a reel. The site is where this server answers, for the browser that draws."""
+        if not self.rendering.acquire(blocking=False):
+            raise ValueError("Another video is being made. Wait until it is done.")
+        try:
+            self.progress = 0.0
+            project = self.load(id)
+            reviews = self.reel_reviews(project, reel_id)
+            folder = self.folder(id)
+            timeline = reel.timeline(project, folder, reviews)
+            # The id keeps the names apart, also when two reviews begin with the same words.
+            name = id if reel_id == "all" else f"{id}-{slug(reviews[0].text)[:30].strip('-')}-{reel_id}"
+            video = f"{name}-reel.mp4"
+            pictures = [f"{name}-post{f'-{n}' if len(reviews) > 1 else ''}.jpg" for n in range(1, len(reviews) + 1)]
+            # Made in a folder of its own first, so that a failure leaves the earlier files as they were.
+            exports, draft = folder / "export", folder / "export" / "draft"
+            shutil.rmtree(draft, ignore_errors=True)
+            draft.mkdir(parents=True)
+            url = f"{site}/reel.html?project={id}&reel={reel_id}"
+            reel.render(
+                url, timeline, self.sound(id, reel_id), draft / video, [draft / name for name in pictures], self._report
+            )
+            self._delete_export(folder, reel_id)
+            for file in [video, *pictures]:
+                (draft / file).replace(exports / file)
+            shutil.rmtree(draft)
+            (exports / f"{reel_id}.txt").write_text(
+                "\n".join([reel.fingerprint(timeline), video, *pictures]), encoding="utf-8"
+            )
+        finally:
+            self.rendering.release()
+
+    @staticmethod
+    def _delete_export(folder: Path, reel_id: str) -> None:
+        # Each reel has a small list of its files, below a mark of what they were made from.
+        mark = folder / "export" / f"{reel_id}.txt"
+        if mark.is_file():
+            for file in mark.read_text(encoding="utf-8").splitlines()[1:]:
+                (folder / "export" / file).unlink(missing_ok=True)
+            mark.unlink()
+
+    def _report(self, progress: float) -> None:
+        self.progress = progress
+
+    def exported(self, id: str, file: str) -> Path:
+        path = self.folder(id) / "export" / file
+        if Path(file).name != file or path.suffix not in {".mp4", ".jpg"} or not path.is_file():
+            raise LookupError(f"There is no file {file}.")
+        return path
