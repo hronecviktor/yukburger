@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from yukburger.openrouter import OpenRouterError
-from yukburger.project import Project, Sentiment, Speaker, Text
+from yukburger.project import Line, Project, Sentiment, Speaker, Text
 from yukburger.script import VOICES, only_directed
 from yukburger.studio import Studio, outdated
 
@@ -49,17 +49,28 @@ class ReviewEdit(TextEdit):
 class LineEdit(Edit):
     voice: str = ""
     speech: str = ""
+    take: str = ""
+
+
+def show_line(line: Line) -> dict[str, Any]:
+    takes = [take.model_dump() | {"words": [word.model_dump() for word in take.spoken]} for take in line.takes]
+    chosen = line.chosen.file if line.chosen else None
+    return line.model_dump() | {"takes": takes, "take": chosen, "recorded": line.recorded}
 
 
 def show(id: str, project: Project) -> dict[str, Any]:
     """The project as the page needs it, with what each step still has to do."""
     body = project.model_dump()
     for review, shown in zip(project.reviews, body["reviews"], strict=True):
+        if review.intro:
+            shown["intro"] = show_line(review.intro)
         parts: list[tuple[Text | None, dict | None]] = [(review, shown), (review.reply, shown["reply"])]
         for text, part in parts:
             if text is not None:
                 part["outdated"] = outdated(text)
                 part["reworded"] = bool(text.line) and not only_directed(text.text, text.line.speech)
+                if text.line:
+                    part["line"] = show_line(text.line)
     return body | {"id": id}
 
 
@@ -178,12 +189,32 @@ def create_app(studio: Studio) -> FastAPI:
         if "voice" in edit.model_fields_set and edit.voice not in VOICES:
             raise ValueError(f"There is no voice {edit.voice}.")
         with studio.edit(id) as project:
-            edit.apply(studio.line(project, review_id, speaker))
+            line = studio.line(project, review_id, speaker)
+            if "take" in edit.model_fields_set and edit.take not in [take.file for take in line.takes]:
+                raise ValueError("This line has no such recording.")
+            edit.apply(line)
+            if "take" in edit.model_fields_set:
+                # Picking a recording is also picking its voice.
+                line.voice = line.chosen.voice
         return show(id, studio.load(id))
 
     @app.post("/api/projects/{id}/lines/{review_id}/{speaker}/rewrite")
     def rewrite(id: str, review_id: str, speaker: Speaker) -> dict:
         studio.rewrite(id, review_id, speaker)
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/lines/{review_id}/{speaker}/record")
+    def record(id: str, review_id: str, speaker: Speaker) -> dict:
+        studio.record(id, review_id, speaker)
+        return show(id, studio.load(id))
+
+    @app.get("/api/projects/{id}/takes/{file}")
+    def take(id: str, file: str) -> FileResponse:
+        return FileResponse(studio.take_file(id, file), media_type="audio/mpeg")
+
+    @app.delete("/api/projects/{id}/takes/{file}")
+    def delete_take(id: str, file: str) -> dict:
+        studio.delete_take(id, file)
         return show(id, studio.load(id))
 
     app.mount("/", StaticFiles(directory=STATIC, html=True))

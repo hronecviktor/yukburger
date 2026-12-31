@@ -131,3 +131,45 @@ def test_speak_records_only_what_is_new_or_changed(web, soup, studio, fake):
     takes = studio.load(soup).reviews[0].reply.line.takes
     assert [take.voice for take in takes] == ["daniel", "bill"]
     assert all((studio.folder(soup) / take.file).read_bytes() == b"mp3" for take in takes)
+
+
+def test_new_take_is_used_until_another_is_picked(web, soup):
+    web.post(f"/api/projects/{soup}/script")
+    line = f"/api/projects/{soup}/lines/{review_of(web, soup)['id']}/reviewer"
+    first = web.post(f"{line}/record").json()["reviews"][0]["line"]
+    second = web.post(f"{line}/record").json()["reviews"][0]["line"]
+    assert second["take"] != first["take"]
+    assert web.patch(line, json={"take": first["take"]}).json()["reviews"][0]["line"]["take"] == first["take"]
+    assert web.patch(line, json={"take": "../project.json"}).status_code == 400
+
+
+def test_line_needs_recording_again_after_a_change(web, soup):
+    web.post(f"/api/projects/{soup}/script")
+    line = f"/api/projects/{soup}/lines/{review_of(web, soup)['id']}/reviewer"
+    assert web.post(f"{line}/record").json()["reviews"][0]["line"]["recorded"]
+    assert not web.patch(line, json={"voice": "bill"}).json()["reviews"][0]["line"]["recorded"]
+    assert web.patch(line, json={"voice": "liam"}).json()["reviews"][0]["line"]["recorded"]
+
+
+def test_recordings_can_be_heard_and_deleted(web, soup, studio):
+    web.post(f"/api/projects/{soup}/script")
+    line = f"/api/projects/{soup}/lines/{review_of(web, soup)['id']}/owner"
+    first = web.post(f"{line}/record").json()["reviews"][0]["reply"]["line"]["take"]
+    second = web.post(f"{line}/record").json()["reviews"][0]["reply"]["line"]["take"]
+    takes = f"/api/projects/{soup}/takes"
+    assert web.get(f"{takes}/{second}").content == b"mp3"
+    after = web.delete(f"{takes}/{second}").json()["reviews"][0]["reply"]["line"]
+    assert after["take"] == first
+    assert not (studio.folder(soup) / second).exists()
+    assert web.get(f"{takes}/{second}").status_code == 404
+    assert web.get(f"{takes}/project.json").status_code == 404
+
+
+def test_picking_a_recording_also_picks_its_voice(web, soup):
+    web.post(f"/api/projects/{soup}/script")
+    line = f"/api/projects/{soup}/lines/{review_of(web, soup)['id']}/reviewer"
+    first = web.post(f"{line}/record").json()["reviews"][0]["line"]
+    web.patch(line, json={"voice": "bill"})
+    second = web.post(f"{line}/record").json()["reviews"][0]["line"]["take"]
+    assert web.patch(line, json={"take": first["take"]}).json()["reviews"][0]["line"]["voice"] == first["voice"]
+    assert web.delete(f"/api/projects/{soup}/takes/{second}").json()["reviews"][0]["line"]["recorded"]

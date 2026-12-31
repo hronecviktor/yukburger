@@ -191,9 +191,28 @@ class Studio:
         """Record one more take of a line."""
         line = self.line(self.load(id), review_id, speaker)
         audio, timings = self.api.speak(self.voice_model, line.voice, line.language, line.speech)
+        file = f"{review_id}-{speaker}-{line.voice}-{uuid.uuid4().hex[:8]}.mp3"
         with self.edit(id) as project:
-            takes = self.line(project, review_id, speaker).takes
-            file = f"{review_id}-{speaker}-{line.voice}-take{len(takes) + 1}.mp3"
+            now = self.line(project, review_id, speaker)
             (self.folder(id) / file).write_bytes(audio)
-            takes.append(Take(file=file, voice=line.voice, speech=line.speech, words=timings))
+            now.takes.append(Take(file=file, voice=line.voice, speech=line.speech, words=timings))
+            now.take = file
         return self.folder(id) / file
+
+    def delete_take(self, id: str, file: str) -> None:
+        with self.edit(id) as project:
+            line = self._line_of_take(project, file)
+            line.takes = [take for take in line.takes if take.file != file]
+            (self.folder(id) / file).unlink(missing_ok=True)
+
+    def take_file(self, id: str, file: str) -> Path:
+        self._line_of_take(self.load(id), file)
+        return self.folder(id) / file
+
+    @staticmethod
+    def _line_of_take(project: Project, file: str) -> Line:
+        for review in project.reviews:
+            for line in (review.intro, review.line, review.reply and review.reply.line):
+                if line and any(take.file == file for take in line.takes):
+                    return line
+        raise LookupError(f"There is no recording {file}.")

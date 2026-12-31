@@ -1,11 +1,11 @@
-// The page: a list of projects, and three steps for each. Texts from reviews only ever reach the page as text,
+// The page: a list of projects, and four steps for each. Texts from reviews only ever reach the page as text,
 // never as HTML.
 
 const top_ = document.getElementById("top");
 const page = document.getElementById("page");
 const message = document.getElementById("message");
 
-const STEPS = { screenshots: "Screenshots", reviews: "Reviews", script: "Script" };
+const STEPS = { screenshots: "Screenshots", reviews: "Reviews", script: "Script", voice: "Voice" };
 const TAGS = ["deadpan", "sighs", "sarcastic", "annoyed", "excited", "whispers", "laughs", "icy", "furious", "short pause", "long pause"];
 const SENTIMENTS = ["positive", "mixed", "neutral", "negative"];
 const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
@@ -44,6 +44,10 @@ function languageName(code) {
 
 function many(count, noun) {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+function capital(word) {
+  return word[0].toUpperCase() + word.slice(1);
 }
 
 // ---- Talking to the server
@@ -128,6 +132,7 @@ function go(id, step) {
 }
 
 async function open() {
+  stop();
   document.activeElement?.blur();
   await saves;
   const { id } = place();
@@ -168,7 +173,7 @@ function drawTop() {
 function draw() {
   refreshers = [];
   drawTop();
-  page.replaceChildren(...{ screenshots: drawScreenshots, reviews: drawReviews, script: drawScript }[place().step]());
+  page.replaceChildren(...{ screenshots: drawScreenshots, reviews: drawReviews, script: drawScript, voice: drawVoice }[place().step]());
 }
 
 // ---- Projects
@@ -377,6 +382,19 @@ function lineOf(review, speaker) {
   return speaker === "narrator" ? review.intro : partOf(review, speaker).line;
 }
 
+function speakersOf(review) {
+  return [project.narrator && "narrator", "reviewer", review.reply?.include && "owner"].filter(Boolean);
+}
+
+function nameOf(review, speaker) {
+  return { narrator: "Narrator", reviewer: review.author ?? "Reviewer", owner: "Owner" }[speaker];
+}
+
+function voicePicker(id, line, name, path) {
+  return el("select", { id, className: "voice", "aria-label": `Voice of ${name}`, onchange: (event) => save(path, { voice: event.target.value }) },
+    ...voices.map((voice) => el("option", { value: voice, selected: voice === line.voice }, capital(voice))));
+}
+
 // What "Write the script" still has to do.
 function unwritten() {
   let count = 0;
@@ -389,17 +407,17 @@ function unwritten() {
 }
 
 function lineCard(review, speaker) {
-  const names = { narrator: "Narrator", reviewer: review.author ?? "Reviewer", owner: "Owner" };
+  const name = nameOf(review, speaker);
   const line = lineOf(review, speaker);
   const part = el("div", { className: `part ${speaker}` });
   if (!line) {
     const text = speaker === "narrator" ? "No intro yet." : partOf(review, speaker).outdated ? partOf(review, speaker).text : "Only stars, so there is nothing to say.";
-    part.append(el("h2", {}, names[speaker]), el("p", { className: "soft" }, text));
+    part.append(el("h2", {}, name), el("p", { className: "soft" }, text));
     return part;
   }
   const id = `l-${review.id}-${speaker}`;
   const path = `/lines/${review.id}/${speaker}`;
-  const speech = speechBox(`${id}-speech`, `What ${names[speaker]} says`, line.speech, (value) => save(path, { speech: value }));
+  const speech = speechBox(`${id}-speech`, `What ${name} says`, line.speech, (value) => save(path, { speech: value }));
   const insert = (tag) => {
     const { area } = speech;
     area.focus();
@@ -411,12 +429,9 @@ function lineCard(review, speaker) {
   const keepCursor = (event) => event.preventDefault();
   const again = el("button", { className: "small paid", onclick: () => run(again, "Writing…", () => call("POST", `/projects/${project.id}${path}/rewrite`)) }, "Try other tags");
   if (speaker === "narrator") again.textContent = "Write another";
-  const voice = el("select", { id: `${id}-voice`, "aria-label": `Voice of ${names[speaker]}`, onchange: (event) => save(path, { voice: event.target.value }) },
-    ...voices.map((name) => el("option", { value: name, selected: name === line.voice }, name[0].toUpperCase() + name.slice(1))));
-  voice.style.width = "auto";
   part.append(
     el("div", { className: "row between" },
-      el("div", { className: "row" }, el("h2", {}, names[speaker]), voice,
+      el("div", { className: "row" }, el("h2", {}, name), voicePicker(`${id}-voice`, line, name, path),
         el("span", { className: "soft small" }, languageName(line.language))),
       again),
     speech.box,
@@ -440,10 +455,12 @@ function drawScript() {
     className: "main",
     onclick: () => run(write, `Writing ${many(unwritten(), "line")}…`, () => call("POST", `/projects/${project.id}/script`)),
   }, "Write the script");
+  const next = el("button", { className: "main", onclick: () => go(project.id, "voice") }, "Go to the voices");
   const refresh = () => {
     const count = unwritten();
     status.textContent = count ? `${many(count, "line")} to write.` : "The script is ready.";
-    write.disabled = busy || !count;
+    write.hidden = !count;
+    next.hidden = Boolean(count);
   };
   refresh();
   refreshers.push(refresh);
@@ -455,12 +472,167 @@ function drawScript() {
       }),
       el("span", {}, "A narrator introduces each review")),
     ...used.map((review) => {
-      const speakers = [project.narrator && "narrator", "reviewer", review.reply?.include && "owner"].filter(Boolean);
+      const speakers = speakersOf(review);
       return el("article", { className: "review" },
         el("a", { href: shotUrl(review.screenshot), target: "_blank" }, el("img", { src: shotUrl(review.screenshot), alt: "Screenshot of the review" })),
         el("div", { className: "parts" }, ...speakers.map((speaker) => lineCard(review, speaker))));
     }),
-    el("div", { className: "bar" }, status, write),
+    el("div", { className: "bar" }, status, write, next),
+  ];
+}
+
+// ---- Step 4: voice
+
+const PAUSE = 600; // milliseconds between two lines
+const player = new Audio();
+let playlist = []; // files still to play, the current one first
+let pause = 0;
+
+function play(files) {
+  stop();
+  playlist = files;
+  if (!playlist.length) return;
+  player.src = `/api/projects/${project.id}/takes/${playlist[0]}`;
+  player.play().catch((error) => {
+    // Pressing stop, or another play button, also ends up here.
+    if (error.name === "AbortError") return;
+    stop();
+    say("This recording can't be played.");
+  });
+  showPlaying();
+  requestAnimationFrame(follow);
+}
+
+function stop() {
+  clearTimeout(pause);
+  player.pause();
+  playlist = [];
+  showPlaying();
+}
+
+player.addEventListener("ended", () => {
+  const rest = playlist.slice(1);
+  if (rest.length) pause = setTimeout(() => play(rest), PAUSE);
+  else stop();
+});
+
+// Marks what is playing on the page, wherever that is after a redraw.
+function showPlaying() {
+  for (const button of document.querySelectorAll("button[data-play]")) {
+    const on = button.dataset.play === "all" ? playlist.length > 0 : button.dataset.play === playlist[0];
+    button.textContent = on ? "Stop" : button.dataset.play === "all" ? "Play all" : "Play";
+  }
+  for (const take of document.querySelectorAll(".take")) take.classList.toggle("on", take.dataset.file === playlist[0]);
+  if (!playlist.length) document.querySelectorAll(".heard .said").forEach((word) => word.classList.remove("said"));
+}
+
+// Lights up the words as they are spoken.
+function follow() {
+  if (!playlist.length) return;
+  for (const word of document.querySelectorAll(".heard span")) {
+    word.classList.toggle("said", word.dataset.file === playlist[0] && Number(word.dataset.start) <= player.currentTime);
+  }
+  requestAnimationFrame(follow);
+}
+
+// Every line that is heard, in order, as the server sees it now.
+function heardLines() {
+  return project.reviews.filter((review) => review.include).flatMap((review) =>
+    speakersOf(review).map((speaker) => ({ review, speaker, line: lineOf(review, speaker) })).filter(({ line }) => line));
+}
+
+function chosenFiles() {
+  return heardLines().map(({ line }) => line.take).filter(Boolean);
+}
+
+function recordPath({ review, speaker }) {
+  return `/projects/${project.id}/lines/${review.id}/${speaker}/record`;
+}
+
+function takeRow(line, take, number, path, group) {
+  const seconds = take.words.length ? `${take.words.at(-1).end.toFixed(1)} s` : "";
+  const remove = el("button", { className: "small", onclick: () => {
+    if (!remove.dataset.sure) {
+      remove.dataset.sure = "yes";
+      remove.textContent = "Really delete?";
+      return;
+    }
+    if (playlist[0] === take.file) stop();
+    run(remove, "Deleting…", () => call("DELETE", `/projects/${project.id}/takes/${take.file}`));
+  } }, "Delete");
+  const older = take.speech !== line.speech;
+  return el("li", { className: "take", "data-file": take.file },
+    el("button", { className: "small", "data-play": take.file, onclick: () => (playlist[0] === take.file ? stop() : play([take.file])) }, "Play"),
+    el("label", { className: "check", htmlFor: `take-${take.file}` },
+      el("input", {
+        type: "radio", id: `take-${take.file}`, name: group, checked: line.take === take.file,
+        onchange: () => save(path, { take: take.file }).then(draw),
+      }),
+      el("span", {}, `Take ${number}, ${capital(take.voice)}`)),
+    el("span", { className: "soft small" }, seconds, older ? " · earlier wording" : ""),
+    remove);
+}
+
+function voiceCard(entry) {
+  const { review, speaker, line } = entry;
+  const name = nameOf(review, speaker);
+  const id = `v-${review.id}-${speaker}`;
+  const path = `/lines/${review.id}/${speaker}`;
+  const chosen = line.takes.find((take) => take.file === line.take);
+  const record = el("button", { className: "small paid", onclick: () => run(record, "Recording…", () => call("POST", recordPath(entry))) },
+    line.takes.length ? "Record another take" : "Record");
+  const now = () => lineOf(current(review.id) ?? review, speaker) ?? line;
+  return el("div", { className: `part ${speaker}` },
+    el("div", { className: "row between" },
+      el("div", { className: "row" }, el("h2", {}, name), voicePicker(`${id}-voice`, line, name, path),
+        el("span", { className: "soft small" }, languageName(line.language))),
+      record),
+    chosen
+      ? el("p", { className: "heard", lang: line.language },
+          ...chosen.words.flatMap((word) => [el("span", { "data-file": chosen.file, "data-start": String(word.start) }, word.text), " "]))
+      : el("p", { className: "soft" }, line.speech),
+    el("ul", { className: "takes" }, ...line.takes.map((take, index) => takeRow(line, take, index + 1, path, id))),
+    note(() => now().takes.length > 0 && !now().recorded, "The words, tags or voice have changed since this was recorded."));
+}
+
+function drawVoice() {
+  const lines = heardLines();
+  if (!lines.length) {
+    return [el("p", {}, "There is no script to record yet. ", el("a", { href: `#/${project.id}/script` }, "Go to the script"))];
+  }
+  const missing = () => heardLines().filter(({ line }) => !line.recorded);
+  const status = el("p", {});
+  const record = el("button", { className: "main", onclick: () => {
+    const todo = missing();
+    let done = 0;
+    run(record, `Recording 1 of ${todo.length}…`, async () => {
+      for (const entry of todo) {
+        record.textContent = `Recording ${++done} of ${todo.length}…`;
+        await call("POST", recordPath(entry));
+      }
+    });
+  } });
+  const all = el("button", { "data-play": "all", onclick: () => (playlist.length ? stop() : play(chosenFiles())) }, "Play all");
+  const refresh = () => {
+    const todo = missing();
+    const letters = todo.reduce((sum, { line }) => sum + line.speech.length, 0);
+    const written = unwritten();
+    status.textContent = todo.length
+      ? `${many(todo.length, "line")} to record, ${letters.toLocaleString("en")} characters.`
+      : written ? `${many(written, "line")} still to write in the script.` : "Every line is recorded.";
+    record.hidden = !todo.length;
+    if (!busy) record.textContent = `Record ${many(todo.length, "line")}`;
+    all.disabled = !chosenFiles().length;
+  };
+  refresh();
+  refreshers.push(refresh);
+  setTimeout(showPlaying); // once this is on the page
+  return [
+    ...project.reviews.filter((review) => lines.some((entry) => entry.review === review)).map((review) =>
+      el("article", { className: "review" },
+        el("a", { href: shotUrl(review.screenshot), target: "_blank" }, el("img", { src: shotUrl(review.screenshot), alt: "Screenshot of the review" })),
+        el("div", { className: "parts" }, ...lines.filter((entry) => entry.review === review).map(voiceCard)))),
+    el("div", { className: "bar" }, status, el("div", { className: "row" }, all, record)),
   ];
 }
 

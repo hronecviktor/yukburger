@@ -25,6 +25,23 @@ class Take(BaseModel):
     speech: str
     words: list[Word]
 
+    @property
+    def spoken(self) -> list[Word]:
+        """The words that are heard. The timings also list the audio tags, split at their spaces."""
+        spoken, in_tag = [], False
+        for word in self.words:
+            heard = ""
+            for letter in word.text:
+                if letter == "[":
+                    in_tag = True
+                elif letter == "]" and in_tag:
+                    in_tag = False
+                elif not in_tag:
+                    heard += letter
+            if heard:
+                spoken.append(word.model_copy(update={"text": heard}))
+        return spoken
+
 
 class Line(BaseModel):
     """What is said for a text. `text` is the wording it was written for, to notice when that has changed since."""
@@ -34,6 +51,13 @@ class Line(BaseModel):
     voice: str
     speech: str
     takes: list[Take] = Field(default_factory=list)
+    take: str | None = None
+
+    @property
+    def chosen(self) -> Take | None:
+        """The take that is used: the one picked, or else the last."""
+        picked = [take for take in self.takes if take.file == self.take]
+        return (picked or self.takes or [None])[-1]
 
     @property
     def recorded(self) -> bool:

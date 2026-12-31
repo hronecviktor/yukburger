@@ -89,6 +89,16 @@ nav a[aria-current] { background: var(--ink); color: var(--table); }
 .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
 .note { padding: .4rem .7rem; border-left: 4px solid var(--mustard); background: color-mix(in srgb, var(--mustard) 35%, transparent); font-size: .875rem; }
 
+select.voice { width: auto; }
+.heard { font-size: 1.0625rem; overflow-wrap: anywhere; }
+.heard span { border-radius: 3px; }
+.heard .said { background: var(--mustard); }
+.takes { list-style: none; margin: 0; padding: 0; display: grid; }
+.take { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; padding: .35rem 0; border-top: 1px solid var(--line); }
+.take > :last-child { margin-left: auto; }
+.take [data-play] { min-width: 3.6rem; }
+input[type=radio] { width: 1.1rem; height: 1.1rem; accent-color: var(--pickle); margin: 0; }
+
 /* The highlighted copy sits behind the text box, and gives it its height. */
 .speech { display: grid; }
 .speech > * { grid-area: 1 / 1; margin: 0; padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 6px; font: inherit; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }

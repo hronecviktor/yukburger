@@ -6,6 +6,7 @@ from conftest import picture
 from PIL import Image
 
 from yukburger.openrouter import OpenRouter, OpenRouterError
+from yukburger.project import Take, Word
 from yukburger.reading import image_type, trim
 from yukburger.script import only_directed
 
@@ -61,3 +62,16 @@ def test_image_without_bars_is_kept_as_it_is():
 def test_damaged_image_is_refused():
     with pytest.raises(ValueError, match="damaged"):
         trim(picture()[:20])
+
+
+def test_tags_are_not_heard():
+    texts = ["[icy]", "Don't", "rate", "[long", "pause]", "[sighs]1", "star", "..."]
+    words = [Word(text=text, start=number, end=number + 1) for number, text in enumerate(texts)]
+    spoken = Take(file="a.mp3", voice="bill", speech=" ".join(texts), words=words).spoken
+    assert [(word.text, word.start) for word in spoken] == [
+        ("Don't", 1),
+        ("rate", 2),
+        ("1", 5),
+        ("star", 6),
+        ("...", 7),
+    ]
