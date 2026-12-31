@@ -147,6 +147,8 @@ def test_export_makes_a_video_and_a_picture(recorded, studio, web, site):
     assert "1080x1920" in report and "h264" in report and "aac" in report
     assert measure(video)[0] == pytest.approx(reel["seconds"], abs=0.1)
 
+    web.patch(f"/api/projects/{recorded}/posted", json={"reviews": [reel_id], "posted": True})
+    assert studio.reel(recorded, reel_id)["current"]
     web.patch(f"/api/projects/{recorded}/look", json={"background": "onion"})
     assert not studio.reel(recorded, reel_id)["current"]
     web.delete(f"/api/projects/{recorded}/screenshots/{studio.load(recorded).screenshots[0].file}")

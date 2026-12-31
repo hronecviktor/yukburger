@@ -220,6 +220,43 @@ async function upload(id, files) {
   for (const file of files) await call("POST", `/projects/${id}/screenshots`, file);
 }
 
+// A project in the list, where it and each of its reviews can be marked as posted.
+function projectCard(item) {
+  const { posts } = item;
+  const count = el("summary", {});
+  const mark = (ids, posted) => {
+    posts.filter((post) => ids.includes(post.id)).forEach((post) => (post.posted = posted));
+    refresh();
+    saves = saves.then(() => call("PATCH", `/projects/${item.id}/posted`, { reviews: ids, posted })).catch(async (error) => {
+      if (!place().id) await drawProjects().catch(() => {});
+      say(`Not saved: ${error.message}`);
+    });
+  };
+  const box = (id, label, ids) => {
+    const input = el("input", { type: "checkbox", id, onchange: (event) => mark(ids, event.target.checked) });
+    return { input, label: el("label", { className: "check small", htmlFor: id }, input, el("span", {}, label)) };
+  };
+  const whole = box(`posted-${item.id}`, posts.length > 1 ? "All posted" : "Posted", posts.map((post) => post.id));
+  const each = posts.map((post) => box(`posted-${item.id}-${post.id}`, post.title || "Only stars", [post.id]));
+  const card = el("div", { className: "shot" },
+    el("a", { className: "shot", href: `#/${item.id}/${item.reviews ? "script" : "screenshots"}` },
+      item.cover && el("img", { src: `/api/projects/${item.id}/screenshots/${item.cover}`, alt: "", loading: "lazy" }),
+      el("strong", {}, item.name),
+      el("span", { className: "soft small" }, item.reviews ? many(item.reviews, "review") : many(item.screenshots, "screenshot"))),
+    posts.length ? whole.label : null,
+    posts.length > 1 ? el("details", { className: "small" }, count, ...each.map(({ label }) => label)) : null);
+  const refresh = () => {
+    const done = posts.filter((post) => post.posted).length;
+    whole.input.checked = posts.length > 0 && done === posts.length;
+    whole.input.indeterminate = done > 0 && done < posts.length;
+    each.forEach(({ input }, index) => (input.checked = posts[index].posted));
+    count.textContent = `${done} of ${posts.length} posted`;
+    card.classList.toggle("posted", whole.input.checked);
+  };
+  refresh();
+  return card;
+}
+
 async function drawProjects() {
   const all = await call("GET", "/projects");
   drawTop();
@@ -233,11 +270,7 @@ async function drawProjects() {
       draw();
     })),
     ...(all.length ? [el("h1", {}, "Projects")] : []),
-    el("div", { className: "shots" }, ...all.map((item) =>
-      el("a", { className: "shot", href: `#/${item.id}/${item.reviews ? "script" : "screenshots"}` },
-        item.cover && el("img", { src: `/api/projects/${item.id}/screenshots/${item.cover}`, alt: "", loading: "lazy" }),
-        el("strong", {}, item.name),
-        el("span", { className: "soft small" }, item.reviews ? many(item.reviews, "review") : many(item.screenshots, "screenshot"))))),
+    el("div", { className: "shots" }, ...all.map(projectCard)),
   );
 }
 
@@ -658,6 +691,19 @@ function reelsOf() {
   return used.map((review, index) => ({ id: review.id, title: `${index + 1}. ${review.text.trim() || review.author || "Only stars"}`, reviews: [review] }));
 }
 
+function isPosted(reel) {
+  return reel.reviews.every((review) => review.posted);
+}
+
+function postedSwitch(reel) {
+  return el("label", { className: "check", htmlFor: "posted" },
+    el("input", {
+      type: "checkbox", id: "posted", checked: isPosted(reel),
+      onchange: (event) => save("/posted", { reviews: reel.reviews.map((review) => review.id), posted: event.target.checked }).then(draw),
+    }),
+    el("span", {}, "Posted", el("span", { className: "soft small" }, " also shown in the list of projects")));
+}
+
 function leaveReel() {
   sound.pause();
   reelView++;
@@ -741,6 +787,7 @@ function subtitleFields(reel) {
 
 function exportPanel(reel, data) {
   const all = reelsOf();
+  const todo = all.filter((one) => !isPosted(one));
   const make = (button, reels) => run(button, "Starting…", async () => {
     const timer = { done: 0 };
     const poll = setInterval(async () => {
@@ -758,7 +805,8 @@ function exportPanel(reel, data) {
     }
   });
   const one = el("button", { className: "main", onclick: () => make(one, [reel]) }, data.files.length ? "Make it again" : "Make the video and post");
-  const every = el("button", { className: "paid", onclick: () => make(every, all) }, `Make all ${all.length}`);
+  const every = el("button", { className: "paid", onclick: () => make(every, todo) },
+    todo.length < all.length ? `Make the ${todo.length} not posted yet` : `Make all ${all.length}`);
   return el("section", { className: "stack" },
     el("h2", {}, "Files"),
     data.files.length && !data.current ? el("p", { className: "note" }, "Something has changed since these were made.") : null,
@@ -766,7 +814,8 @@ function exportPanel(reel, data) {
       ? el("ul", { className: "files" }, ...data.files.map((file) =>
           el("li", {}, el("a", { href: `/api/projects/${project.id}/exports/${file}`, download: file }, file))))
       : el("p", { className: "soft small" }, "An MP4 for the reel, and JPEGs for its cover and the post."),
-    el("div", { className: "row" }, one, all.length > 1 ? every : null));
+    el("div", { className: "row" }, one, todo.length > 1 ? every : null),
+    postedSwitch(reel));
 }
 
 function captionPanel(reel, data) {
@@ -797,7 +846,7 @@ function drawReel() {
   if (!reels.length) {
     return [el("p", {}, "There are no reviews to show yet. ", el("a", { href: `#/${project.id}/reviews` }, "Go to the reviews"))];
   }
-  const reel = reels.find((one) => one.id === reelId) ?? reels[0];
+  const reel = reels.find((one) => one.id === reelId) ?? reels.find((one) => !isPosted(one)) ?? reels[0];
   reelId = reel.id;
   leaveReel();
   const mine = reelView;
@@ -806,7 +855,8 @@ function drawReel() {
   const unrecorded = heardLines().filter(({ review, line }) => reel.reviews.some((one) => one.id === review.id) && !line.recorded).length;
   const settings = el("section", { className: "stack" },
     reels.length > 1 ? field("Reel", "which", el("select", { onchange: (event) => { reelId = event.target.value; draw(); } },
-      ...reels.map((one) => el("option", { value: one.id, selected: one === reel }, one.title.length > 60 ? `${one.title.slice(0, 60)}…` : one.title)))) : null,
+      ...reels.map((one) => el("option", { value: one.id, selected: one === reel },
+        `${isPosted(one) ? "✓ Posted: " : ""}${one.title.length > 60 ? `${one.title.slice(0, 60)}…` : one.title}`)))) : null,
     el("h2", {}, "Look of the whole project"),
     lookSwitch("combined", "All reviews in one reel", "and a carousel"),
     lookSwitch("original", "Show the original screenshot", "names stay visible in it"),

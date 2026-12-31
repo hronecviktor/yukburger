@@ -96,6 +96,7 @@ class Review(ReadReview):
     id: str
     screenshot: str
     include: bool = True
+    posted: bool = False  # already on Instagram, so there is nothing left to do for it
     reply: Reply | None
     intro: Line | None = None
     line: Line | None = None

@@ -118,16 +118,23 @@ def create_app(studio: Studio) -> FastAPI:
 
     @app.get("/api/projects")
     def projects() -> list[dict]:
-        return [
+        shown = [
             {
                 "id": id,
                 "name": project.name,
                 "screenshots": len(project.screenshots),
                 "reviews": len(project.reviews),
                 "cover": project.screenshots[0].file if project.screenshots else None,
+                "posts": [
+                    {"id": review.id, "title": review.text.strip() or review.author, "posted": review.posted}
+                    for review in project.reviews
+                    if review.include
+                ],
             }
             for id, project in studio.projects()
         ]
+        # Projects that are done go last.
+        return sorted(shown, key=lambda item: bool(item["posts"]) and all(post["posted"] for post in item["posts"]))
 
     @app.post("/api/projects")
     def create(name: Annotated[str, Body(embed=True)] = "") -> dict:
@@ -142,6 +149,13 @@ def create_app(studio: Studio) -> FastAPI:
     def edit_project(id: str, edit: ProjectEdit) -> dict:
         with studio.edit(id) as project:
             edit.apply(project)
+        return show(id, studio.load(id))
+
+    @app.patch("/api/projects/{id}/posted")
+    def mark_posted(id: str, reviews: Annotated[list[str], Body()], posted: Annotated[bool, Body()]) -> dict:
+        with studio.edit(id) as project:
+            for review_id in reviews:
+                project.review(review_id).posted = posted
         return show(id, studio.load(id))
 
     @app.post("/api/projects/{id}/screenshots")

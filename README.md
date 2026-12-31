@@ -23,6 +23,8 @@ uv run --env-file .env yukburger serve
 4. **Voice:** record every line that is new or changed, listen to them one by one or in a row, and record more takes until one is right. All takes are kept until you delete them.
 5. **Reel:** preview the reel and the post, and make the files: an MP4 for the reel, and JPEGs for its cover and the post. Each review gets its own, or all of them share one reel and a carousel. Switches for the original screenshot, names, showing the owner's reply right away, a dark card, captions and English subtitles. It can also write the text to post, and gives you alt text.
 
+When a reel is on Instagram, tick **Posted** next to its files or in the list of projects. Posted projects move to the end of the list, and "Make all" leaves out posted reels.
+
 Reviews are read in the language of the screenshot. Nothing is translated.
 
 Recording also works on the command line, with the name of the project's folder in `projects/`:

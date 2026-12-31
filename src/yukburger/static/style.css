@@ -78,6 +78,11 @@ nav a[aria-current] { background: var(--ink); color: var(--table); }
 .shot { display: grid; gap: .4rem; align-content: start; color: inherit; text-decoration: none; min-width: 0; }
 .shot img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); background: #000; }
 .shot strong { overflow-wrap: anywhere; }
+.shot.posted img { opacity: .4; }
+.shot summary { cursor: pointer; }
+.shot details .check { display: flex; align-items: start; margin-top: .4rem; }
+.shot details .check input { flex: none; }
+.shot details .check span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 
 .review { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: 1.25rem; padding: 1.25rem; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 .review.out { background: transparent; }

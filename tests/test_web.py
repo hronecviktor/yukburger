@@ -113,6 +113,29 @@ def test_deleting_a_screenshot_takes_its_reviews_and_recordings(web, soup, studi
     assert left == {"project.json", second.file, *kept}
 
 
+def test_posted_reviews_are_remembered_and_done_projects_go_last(web, fake):
+    fake.reviews["soup"] = [REVIEW, REVIEW | {"text": "Lovely"}, REVIEW | {"text": "Left out"}]
+    ids = []
+    for name in ("Older", "Newer"):
+        ids.append(web.post("/api/projects", json={"name": name}).json()["id"])
+        web.post(f"/api/projects/{ids[-1]}/screenshots", content=PNG + b"soup")
+        web.post(f"/api/projects/{ids[-1]}/read")
+    newer = ids[1]
+    first, second, unused = [review["id"] for review in web.get(f"/api/projects/{newer}").json()["reviews"]]
+    web.patch(f"/api/projects/{newer}/reviews/{unused}", json={"include": False})
+
+    def mark(reviews, posted):
+        assert web.patch(f"/api/projects/{newer}/posted", json={"reviews": reviews, "posted": posted}).is_success
+        projects = web.get("/api/projects").json()
+        posts = next(project["posts"] for project in projects if project["id"] == newer)
+        return [project["name"] for project in projects], [post["posted"] for post in posts]
+
+    assert mark([first], True) == (["Newer", "Older"], [True, False])
+    assert mark([first, second], True) == (["Older", "Newer"], [True, True])
+    assert mark([second], False) == (["Newer", "Older"], [True, False])
+    assert web.patch(f"/api/projects/{newer}/posted", json={"reviews": ["nope"], "posted": True}).status_code == 404
+
+
 def test_projects_with_the_same_name_stay_apart(web):
     ids = {web.post("/api/projects", json={"name": "Šialená polievka"}).json()["id"] for _ in range(2)}
     assert ids == {"sialena-polievka", "sialena-polievka-2"}
