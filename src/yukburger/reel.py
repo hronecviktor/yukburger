@@ -102,7 +102,9 @@ def timeline(project: Project, look: Look, folder: Path, reviews: list[Review]) 
             }
         )
         clock = end
-    reel = {"seconds": clock, "look": look.model_dump(exclude={"combined"}), "scenes": scenes}
+    # Switches that came later are left out while they are off, so that earlier videos still count as current.
+    unused = {"combined"} if look.as_read else {"combined", "as_read"}
+    reel = {"seconds": clock, "look": look.model_dump(exclude=unused), "scenes": scenes}
     if project.music:
         _, gain = measure(folder / project.music.file)
         reel["music"] = {"file": project.music.file, "gain": round(gain + MUSIC[project.music.level], 1)}

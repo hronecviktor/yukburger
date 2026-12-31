@@ -871,7 +871,7 @@ function exportPanel(reel, data) {
   const one = el("button", { className: "main", onclick: () => make(one, [reel]) }, data.files.length ? "Make it again" : "Make the video and post");
   const every = el("button", { className: "paid", onclick: () => make(every, todo) },
     todo.length < all.length ? `Make the ${todo.length} not posted yet` : `Make all ${all.length}`);
-  const download = el("button", { onclick: () => run(download, "Packing…", async () =>
+  const download = el("button", { className: "paid", onclick: () => run(download, "Packing…", async () =>
     el("a", { href: `/api${reelPath(reel.id)}/download`, download: "" }).click()) }, "Download all with the caption");
   return el("section", { className: "stack" },
     el("h2", {}, "Files"),
