@@ -7,7 +7,7 @@ from fastapi import Body, FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from yukburger import login
@@ -15,7 +15,7 @@ from yukburger.openrouter import OpenRouterError
 from yukburger.project import Background, Level, Line, Project, Sentiment, Speaker, Text
 from yukburger.reel import ReelError
 from yukburger.script import VOICES, only_directed
-from yukburger.studio import Studio, outdated
+from yukburger.studio import Studio, outdated, unintroduced
 
 STATIC = Path(__file__).parent / "static"
 MB = 1024 * 1024
@@ -36,9 +36,15 @@ class ProjectEdit(Edit):
 
 class TextEdit(Edit):
     text: str = ""
-    language: str = ""
+    language: str = Field("", pattern="^[a-z]{2,3}$")
     sentiment: Sentiment = "neutral"
     include: bool = True
+
+    def apply(self, target: Text) -> None:
+        super().apply(target)
+        if "language" in self.model_fields_set and target.line:
+            # The words stay the same, so the line only has to be recorded again.
+            target.line.switch(self.language)
 
 
 class ReviewEdit(TextEdit):
@@ -86,6 +92,7 @@ def show(id: str, project: Project) -> dict[str, Any]:
     """The project as the page needs it, with what each step still has to do."""
     body = project.model_dump()
     for review, shown in zip(project.reviews, body["reviews"], strict=True):
+        shown["unintroduced"] = unintroduced(review)
         if review.intro:
             shown["intro"] = show_line(review.intro)
         parts: list[tuple[Text | None, dict | None]] = [(review, shown), (review.reply, shown["reply"])]

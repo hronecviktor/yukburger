@@ -43,6 +43,11 @@ def outdated(text: Text) -> bool:
     return text.line is None or (text.line.text, text.line.language) != (text.text, text.language)
 
 
+def unintroduced(review: Review) -> bool:
+    """Whether the narrator has nothing to say yet, or only in a language that turned out to be wrong."""
+    return review.intro is None or review.intro.language != review.language
+
+
 class Studio:
     def __init__(self, root: Path, api: OpenRouter, reader: str = READER, voice_model: str = VOICE_MODEL):
         self.root = root
@@ -191,7 +196,7 @@ class Studio:
         """Write the lines that are missing or no longer match their review."""
         project = self.load(id)
         texts = [entry for entry in project.texts() if outdated(entry[2])]
-        silent = [review for review, speaker, _ in project.texts() if speaker == "reviewer" and not review.intro]
+        silent = [review for review, speaker, _ in project.texts() if speaker == "reviewer" and unintroduced(review)]
         if texts:
             with self.paying(id, "writing") as api, ThreadPoolExecutor() as pool:
                 voices = pool.submit(cast, api, self.reader, texts)
@@ -201,10 +206,13 @@ class Studio:
             with self.paying(id, "writing") as api:
                 intros = introduce(api, self.reader, silent)
             with self.edit(id) as project:
-                for review, intro in zip(silent, intros, strict=True):
-                    project.review(review.id).intro = Line(
-                        text=intro, language=review.language, voice=NARRATOR_VOICE, speech=intro
-                    )
+                for sent, intro in zip(silent, intros, strict=True):
+                    review = project.review(sent.id)
+                    if review.intro:
+                        review.intro.switch(sent.language)
+                        review.intro.text = review.intro.speech = intro
+                    else:
+                        review.intro = Line(text=intro, language=sent.language, voice=NARRATOR_VOICE, speech=intro)
 
     def recast(self, id: str) -> None:
         """Pick new voices for every line that is heard and not posted yet, except the narrator's."""
@@ -225,6 +233,7 @@ class Studio:
                 intro = introduce(api, self.reader, [review])[0]
             with self.edit(id) as project:
                 line = self.line(project, review_id, speaker)
+                line.switch(review.language)
                 line.text, line.speech, line.subtitle = intro, intro, None
             return
         texts: list[tuple[Review, Speaker, Text]] = [(review, "reviewer", review)]
@@ -251,7 +260,8 @@ class Studio:
                 if target.line:
                     if target.line.text != text.text:
                         target.line.subtitle = None
-                    target.line.text, target.line.language, target.line.speech = text.text, text.language, speech
+                    target.line.switch(text.language)
+                    target.line.text, target.line.speech = text.text, speech
                 else:
                     target.line = Line(text=text.text, language=text.language, voice=voice, speech=speech)
 
@@ -276,7 +286,9 @@ class Studio:
         with self.edit(id) as project:
             now = self.line(project, review_id, speaker)
             (self.folder(id) / file).write_bytes(audio)
-            now.takes.append(Take(file=file, voice=line.voice, speech=line.speech, words=timings))
+            now.takes.append(
+                Take(file=file, voice=line.voice, speech=line.speech, language=line.language, words=timings)
+            )
             now.take = file
         return self.folder(id) / file
 

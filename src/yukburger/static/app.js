@@ -8,6 +8,9 @@ const message = document.getElementById("message");
 const STEPS = { screenshots: "Screenshots", reviews: "Reviews", script: "Script", voice: "Voice", reel: "Reel" };
 const TAGS = ["deadpan", "sighs", "sarcastic", "annoyed", "excited", "whispers", "laughs", "icy", "furious", "short pause", "long pause"];
 const SENTIMENTS = ["positive", "mixed", "neutral", "negative"];
+// Those that the voices speak.
+const LANGUAGES = ("af ar as az be bg bn bs ca ceb cs cy da de el en es et fa fi fil fr ga gl gu ha he hi hr hu hy id is it ja jv ka kk kn ko ky "
+  + "lb ln lt lv mk ml mr ms ne nl no ny pa pl ps pt ro ru sd sk sl so sr sv sw ta te th tr uk ur vi zh").split(" ");
 const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
 
 let project = null; // the open project, as the server last sent it
@@ -349,20 +352,18 @@ function speechBox(id, label, value, onchange) {
   return { box: el("div", { className: "speech" }, paint, area), area, repaint };
 }
 
+// The language found in the screenshot, or another one when that was wrong.
+function languagePicker(id, text, path, name) {
+  const codes = new Set([...LANGUAGES, text.language]);
+  const named = [...codes].map((code) => [code, languageName(code)]).sort((one, other) => one[1].localeCompare(other[1]));
+  return el("select", { id, className: "voice", "aria-label": name && `Language of ${name}`, onchange: (event) => save(path, { language: event.target.value }).then(draw) },
+    ...named.map(([code, language]) => el("option", { value: code, selected: code === text.language }, language)));
+}
+
 function textFields(text, id, path) {
-  const languageLabel = el("span", {}, `Language: ${languageName(text.language)}`);
-  const language = el("input", {
-    type: "text", id: `${id}-language`, value: text.language, maxLength: 3,
-    oninput: (event) => (languageLabel.textContent = `Language: ${languageName(event.target.value.trim())}`),
-    onchange: (event) => {
-      const code = event.target.value.trim().toLowerCase();
-      if (languageName(code) === "unknown") say(`"${code}" is not a language code. Use one such as en, sk or cs.`);
-      else save(path, { language: code });
-    },
-  });
   return {
     words: speechBox(`${id}-text`, "Text", text.text, (value) => save(path, { text: value })).box,
-    language: el("label", { htmlFor: language.id }, languageLabel, language),
+    language: field("Language", `${id}-language`, languagePicker(`${id}-language`, text, path)),
     sentiment: field("Sentiment", `${id}-sentiment`, el("select", { onchange: (event) => save(path, { sentiment: event.target.value }) },
       ...SENTIMENTS.map((name) => el("option", { value: name, selected: name === text.sentiment }, name)))),
   };
@@ -462,13 +463,20 @@ function voicePicker(id, line, name, path) {
     ...Object.entries(voices).map(([voice, like]) => el("option", { value: voice, selected: voice === line.voice }, `${capital(voice)}: ${like}`)));
 }
 
+// The narrator speaks the language of the review.
+function lineLanguage(id, review, speaker) {
+  if (speaker === "narrator") return el("span", { className: "soft small" }, languageName(review.intro.language));
+  const path = `/reviews/${review.id}${speaker === "owner" ? "/reply" : ""}`;
+  return languagePicker(`${id}-language`, partOf(review, speaker), path, nameOf(review, speaker));
+}
+
 // What "Write the script" still has to do.
 function unwritten() {
   let count = 0;
   for (const review of project.reviews.filter((review) => review.include)) {
     if (review.outdated) count++;
     if (review.reply?.include && review.reply.outdated) count++;
-    if (project.narrator && !review.intro) count++;
+    if (project.narrator && review.unintroduced) count++;
   }
   return count;
 }
@@ -499,11 +507,13 @@ function lineCard(review, speaker) {
   part.append(
     el("div", { className: "row between" },
       el("div", { className: "row" }, el("h2", {}, name), voicePicker(`${id}-voice`, line, name, path),
-        el("span", { className: "soft small" }, languageName(line.language))),
+        lineLanguage(id, review, speaker)),
       again),
     speech.box,
     el("div", { className: "tags" }, ...TAGS.map((tag) => el("button", { onmousedown: keepCursor, onclick: () => insert(tag) }, tag))));
-  if (speaker !== "narrator") {
+  if (speaker === "narrator") {
+    part.append(note(() => (current(review.id) ?? review).unintroduced, "The review is in another language now. Write the script again to update this."));
+  } else {
     const now = () => partOf(current(review.id) ?? review, speaker);
     part.append(
       note(() => now().outdated, "The review has changed since this was written. Write the script again to update it."),
@@ -633,7 +643,7 @@ function takeRow(line, take, number, path, group) {
         onchange: () => save(path, { take: take.file }).then(draw),
       }),
       el("span", {}, `Take ${number}, ${capital(take.voice)}`)),
-    el("span", { className: "soft small" }, seconds, older ? " · earlier wording" : ""),
+    el("span", { className: "soft small" }, seconds, older ? " · earlier wording" : "", take.language && take.language !== line.language ? ` · in ${languageName(take.language)}` : ""),
     deleteButton("Really delete?", () => {
       if (playlist[0] === take.file) stop();
       return call("DELETE", `/projects/${project.id}/takes/${take.file}`);
@@ -652,14 +662,14 @@ function voiceCard(entry) {
   return el("div", { className: `part ${speaker}` },
     el("div", { className: "row between" },
       el("div", { className: "row" }, el("h2", {}, name), voicePicker(`${id}-voice`, line, name, path),
-        el("span", { className: "soft small" }, languageName(line.language))),
+        lineLanguage(id, review, speaker)),
       record),
     chosen
       ? el("p", { className: "heard", lang: line.language },
           ...chosen.words.flatMap((word) => [el("span", { "data-file": chosen.file, "data-start": String(word.start) }, word.text), " "]))
       : el("p", { className: "soft" }, line.speech),
     el("ul", { className: "takes" }, ...line.takes.map((take, index) => takeRow(line, take, index + 1, path, id))),
-    note(() => now().takes.length > 0 && !now().recorded, "The words, tags or voice have changed since this was recorded."));
+    note(() => now().takes.length > 0 && !now().recorded, "The words, tags, voice or language have changed since this was recorded."));
 }
 
 function drawVoice() {

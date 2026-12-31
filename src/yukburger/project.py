@@ -25,6 +25,7 @@ class Take(BaseModel):
     file: str
     voice: str
     speech: str
+    language: str | None = None  # None for takes from before this was kept, which are in the language of their line
     words: list[Word]
 
     @property
@@ -64,8 +65,18 @@ class Line(BaseModel):
 
     @property
     def recorded(self) -> bool:
-        """Whether a take exists for the line as it is now, and not only for an earlier wording or voice."""
-        return any(take.speech == self.speech and take.voice == self.voice for take in self.takes)
+        """Whether a take exists for the line as it is now, not only for an earlier wording, voice or language."""
+        now = (self.speech, self.voice, self.language)
+        return any((take.speech, take.voice, take.language or self.language) == now for take in self.takes)
+
+    def switch(self, language: str) -> None:
+        """Say the same words in another language."""
+        if language == self.language:
+            return
+        for take in self.takes:
+            take.language = take.language or self.language
+        self.language = language
+        self.subtitle = None  # it was translated from the wrong language
 
 
 class Text(BaseModel):

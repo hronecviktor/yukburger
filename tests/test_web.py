@@ -183,6 +183,31 @@ def test_deleting_a_project_leaves_the_others(web, soup, studio):
     assert web.get(f"/api/projects/{other}").is_success
 
 
+def test_another_language_needs_only_a_new_recording(web, soup, studio, fake):
+    web.patch(f"/api/projects/{soup}", json={"narrator": True})
+    web.post(f"/api/projects/{soup}/script")
+    cli.speak(studio, soup, None, None)
+    with studio.edit(soup) as project:
+        project.reviews[0].line.takes[0].language = None  # as in projects from before this was kept
+    asked = len(fake.asked)
+    path = f"/api/projects/{soup}/reviews/{review_of(web, soup)['id']}"
+    assert web.patch(path, json={"language": "Slovak"}).status_code == 422
+    review = web.patch(path, json={"language": "sk"}).json()["reviews"][0]
+    assert not review["outdated"] and not review["line"]["recorded"]
+    assert review["reply"]["line"]["recorded"]
+    assert review["unintroduced"]
+
+    review = web.post(f"/api/projects/{soup}/lines/{review['id']}/reviewer/record").json()["reviews"][0]
+    assert fake.spoken[-1]["provider"] == {"options": {"elevenlabs": {"language_code": "sk"}}}
+    assert review["line"]["recorded"]
+    assert [take["language"] for take in review["line"]["takes"]] == ["en", "sk"]
+
+    review = web.post(f"/api/projects/{soup}/script").json()["reviews"][0]
+    assert len(fake.asked) == asked + 1  # only the intro
+    assert review["intro"]["language"] == "sk" and not review["intro"]["recorded"]
+    assert len(review["intro"]["takes"]) == 1
+
+
 def test_costs_add_up_also_for_what_went_wrong(web, soup, fake):
     fake.rewrite = lambda text: "Something else"  # so tags are asked for twice, and both are paid for
     web.post(f"/api/projects/{soup}/script")
