@@ -94,7 +94,7 @@ nav a[aria-current] { background: var(--ink); color: var(--table); }
 .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
 .note { padding: .4rem .7rem; border-left: 4px solid var(--mustard); background: color-mix(in srgb, var(--mustard) 35%, transparent); font-size: .875rem; }
 
-select.voice { width: auto; }
+select.voice { width: auto; max-width: min(100%, 20rem); }
 .heard { font-size: 1.0625rem; overflow-wrap: anywhere; }
 .heard span { border-radius: 3px; }
 .heard .said { background: var(--mustard); }

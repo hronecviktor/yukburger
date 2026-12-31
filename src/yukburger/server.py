@@ -116,7 +116,7 @@ def create_app(studio: Studio, password: str | None = None) -> FastAPI:
         return JSONResponse({"detail": str(error)}, 502)
 
     @app.get("/api/voices")
-    def voices() -> list[str]:
+    def voices() -> dict[str, str]:
         return VOICES
 
     @app.get("/api/projects")
@@ -221,6 +221,11 @@ def create_app(studio: Studio, password: str | None = None) -> FastAPI:
     @app.post("/api/projects/{id}/script")
     def write(id: str) -> dict:
         studio.write(id)
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/voices")
+    def recast(id: str) -> dict:
+        studio.recast(id)
         return show(id, studio.load(id))
 
     @app.patch("/api/projects/{id}/lines/{review_id}/{speaker}")

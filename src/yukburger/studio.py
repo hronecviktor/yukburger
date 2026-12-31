@@ -19,8 +19,7 @@ from yukburger.project import Line, Project, Reply, Review, Screenshot, Speaker,
 from yukburger.reading import image_type, read_reviews, trim
 from yukburger.script import (
     NARRATOR_VOICE,
-    OWNER_VOICE,
-    REVIEWER_VOICES,
+    cast,
     direct,
     introduce,
     translate,
@@ -181,7 +180,10 @@ class Studio:
         texts = [entry for entry in project.texts() if outdated(entry[2])]
         silent = [review for review, speaker, _ in project.texts() if speaker == "reviewer" and not review.intro]
         if texts:
-            self._apply(id, texts, direct(self.api, self.reader, texts))
+            with ThreadPoolExecutor() as pool:
+                voices = pool.submit(cast, self.api, self.reader, texts)
+                speeches = direct(self.api, self.reader, texts)
+            self._apply(id, texts, speeches, voices.result())
         if project.narrator and silent:
             intros = introduce(self.api, self.reader, silent)
             with self.edit(id) as project:
@@ -189,6 +191,16 @@ class Studio:
                     project.review(review.id).intro = Line(
                         text=intro, language=review.language, voice=NARRATOR_VOICE, speech=intro
                     )
+
+    def recast(self, id: str) -> None:
+        """Pick new voices for every line that is heard and not posted yet, except the narrator's."""
+        texts = [entry for entry in self.load(id).texts() if entry[2].line and not entry[0].posted]
+        if not texts:
+            return
+        voices = cast(self.api, self.reader, texts)
+        with self.edit(id) as project:
+            for (review, speaker, _), voice in zip(texts, voices, strict=True):
+                self.line(project, review.id, speaker).voice = voice
 
     def rewrite(self, id: str, review_id: str, speaker: Speaker) -> None:
         """Direct one line again, differently."""
@@ -205,12 +217,15 @@ class Studio:
                 raise LookupError("This review has no reply.")
             # The review goes along, because the owner is answering it.
             texts.append((review, "owner", review.reply))
-        self._apply(id, texts[-1:], direct(self.api, self.reader, texts)[-1:])
+        voice = self.line(self.load(id), review_id, speaker).voice
+        self._apply(id, texts[-1:], direct(self.api, self.reader, texts)[-1:], [voice])
 
-    def _apply(self, id: str, texts: list[tuple[Review, Speaker, Text]], speeches: list[str]) -> None:
+    def _apply(
+        self, id: str, texts: list[tuple[Review, Speaker, Text]], speeches: list[str], voices: list[str]
+    ) -> None:
+        """Put the speeches in their lines. The voices are for new lines, and the others keep theirs."""
         with self.edit(id) as project:
-            voices = {review.id: REVIEWER_VOICES[n % len(REVIEWER_VOICES)] for n, review in enumerate(project.reviews)}
-            for (sent, speaker, text), speech in zip(texts, speeches, strict=True):
+            for (sent, speaker, text), speech, voice in zip(texts, speeches, voices, strict=True):
                 review = project.review(sent.id)
                 target = review if speaker == "reviewer" else review.reply
                 # The text may have been edited while the model was busy. The line keeps the wording it was written
@@ -220,7 +235,6 @@ class Studio:
                         target.line.subtitle = None
                     target.line.text, target.line.language, target.line.speech = text.text, text.language, speech
                 else:
-                    voice = voices[review.id] if speaker == "reviewer" else OWNER_VOICE
                     target.line = Line(text=text.text, language=text.language, voice=voice, speech=speech)
 
     @staticmethod

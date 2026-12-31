@@ -11,7 +11,7 @@ const SENTIMENTS = ["positive", "mixed", "neutral", "negative"];
 const languageNames = new Intl.DisplayNames(["en"], { type: "language", fallback: "none" });
 
 let project = null; // the open project, as the server last sent it
-let voices = [];
+let voices = {}; // the name of each voice, and what it is like
 let refreshers = []; // update the notes on the page after a save, without redrawing what is being edited
 let busy = false;
 
@@ -452,7 +452,7 @@ function nameOf(review, speaker) {
 
 function voicePicker(id, line, name, path) {
   return el("select", { id, className: "voice", "aria-label": `Voice of ${name}`, onchange: (event) => save(path, { voice: event.target.value }) },
-    ...voices.map((voice) => el("option", { value: voice, selected: voice === line.voice }, capital(voice))));
+    ...Object.entries(voices).map(([voice, like]) => el("option", { value: voice, selected: voice === line.voice }, `${capital(voice)}: ${like}`)));
 }
 
 // What "Write the script" still has to do.
@@ -516,6 +516,10 @@ function drawScript() {
     onclick: () => run(write, `Writing ${many(unwritten(), "line")}…`, () => call("POST", `/projects/${project.id}/script`)),
   }, "Write the script");
   const next = el("button", { className: "main", onclick: () => go(project.id, "voice") }, "Go to the voices");
+  const recast = el("button", {
+    className: "paid", hidden: !used.some((review) => !review.posted && (review.line || review.reply?.line)),
+    onclick: () => run(recast, "Picking…", () => call("POST", `/projects/${project.id}/voices`)),
+  }, "Pick other voices");
   const refresh = () => {
     const count = unwritten();
     status.textContent = count ? `${many(count, "line")} to write.` : "The script is ready.";
@@ -525,12 +529,14 @@ function drawScript() {
   refresh();
   refreshers.push(refresh);
   return [
-    el("label", { className: "check", htmlFor: "narrator" },
-      el("input", {
-        type: "checkbox", id: "narrator", checked: project.narrator,
-        onchange: (event) => save("", { narrator: event.target.checked }).then(draw),
-      }),
-      el("span", {}, "A narrator introduces each review")),
+    el("div", { className: "row between" },
+      el("label", { className: "check", htmlFor: "narrator" },
+        el("input", {
+          type: "checkbox", id: "narrator", checked: project.narrator,
+          onchange: (event) => save("", { narrator: event.target.checked }).then(draw),
+        }),
+        el("span", {}, "A narrator introduces each review")),
+      recast),
     ...used.map((review) => {
       const speakers = speakersOf(review);
       return el("article", { className: "review" },

@@ -48,6 +48,7 @@ class FakeOpenRouter:
     def __init__(self):
         self.reviews = {"soup": [REVIEW]}
         self.tag = "[sighs] "
+        self.voices = ["liam", "daniel"]  # handed out in turns
         self.rewrite = None  # a function that changes the words, as a disobedient model would
         self.asked = []
         self.spoken = []
@@ -61,6 +62,9 @@ class FakeOpenRouter:
         content = body["messages"][1]["content"]
         if body["response_format"]["json_schema"]["name"] == "Caption":
             answer = {"caption": "Cold soup. #soup"}
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
+        if body["response_format"]["json_schema"]["name"] == "Casting":
+            answer = {"voices": [self.voices[number % 2] for number in range(len(json.loads(content)))]}
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
         if isinstance(content, list):
             image = base64.b64decode(content[1]["image_url"]["url"].partition(",")[2]).removeprefix(PNG).decode()

@@ -17,7 +17,7 @@ def test_from_screenshot_to_script(web, soup):
 
     review = web.post(f"/api/projects/{soup}/script").json()["reviews"][0]
     assert review["line"]["speech"] == "[sighs] " + REVIEW["text"]
-    assert review["line"]["voice"] != review["reply"]["line"]["voice"]
+    assert (review["line"]["voice"], review["reply"]["line"]["voice"]) == ("liam", "daniel")
     assert not review["outdated"] and not review["reply"]["outdated"]
 
 
@@ -55,6 +55,20 @@ def test_trying_other_tags_changes_only_that_line(web, soup, fake):
     assert review["reply"]["line"]["voice"] == "bill"
     assert review["line"]["speech"].startswith("[sighs]")
     assert [asked["speaker"] for asked in fake.asked[-1]] == ["reviewer", "owner"]
+
+
+def test_other_voices_are_picked_only_for_what_is_not_posted(web, fake):
+    fake.reviews["soup"] = [REVIEW | {"reply": None}, REVIEW | {"text": "Lovely"}]
+    id = web.post("/api/projects", json={"name": "Two"}).json()["id"]
+    web.post(f"/api/projects/{id}/screenshots", content=PNG + b"soup")
+    web.post(f"/api/projects/{id}/read")
+    posted = web.post(f"/api/projects/{id}/script").json()["reviews"][0]
+    web.patch(f"/api/projects/{id}/posted", json={"reviews": [posted["id"]], "posted": True})
+    fake.voices = ["harry", "alice"]
+    first, second = web.post(f"/api/projects/{id}/voices").json()["reviews"]
+    assert first == posted | {"posted": True}
+    assert (second["line"]["voice"], second["reply"]["line"]["voice"]) == ("harry", "alice")
+    assert second["line"]["speech"] == "[sighs] Lovely"
 
 
 def test_left_out_reviews_and_replies_are_not_heard(web, soup, studio):
