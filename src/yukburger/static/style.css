@@ -123,6 +123,7 @@ input[type=radio] { width: 1.1rem; height: 1.1rem; accent-color: var(--pickle); 
 .preview input[type=range] { flex: 1 1 8rem; accent-color: var(--pickle); min-width: 0; }
 .clock { font-variant-numeric: tabular-nums; }
 [aria-pressed=true] { background: var(--ink); color: var(--table); }
+.file { overflow-wrap: anywhere; min-width: 0; }
 .files { margin: 0; padding-left: 1.1rem; }
 .alt { display: flex; justify-content: space-between; align-items: start; gap: 1rem; }
 

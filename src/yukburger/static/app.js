@@ -810,6 +810,23 @@ function ownLookSwitch(reel) {
     el("span", {}, "This reel has its own look", el("span", { className: "soft small" }, " the others keep that of the project")));
 }
 
+function musicPanel() {
+  const { music } = project;
+  const input = el("input", { type: "file", id: "music", accept: "audio/*", hidden: true, onchange: () => {
+    const [file] = input.files;
+    if (file) run(choose, "Adding…", () => call("POST", `/projects/${project.id}/music?name=${encodeURIComponent(file.name)}`, file));
+  } });
+  const choose = el("button", { onclick: () => input.click() }, music ? "Choose other music" : "Choose a file");
+  return el("section", { className: "stack" },
+    el("h2", {}, "Music under all reels of the project"),
+    music
+      ? el("div", { className: "row between" }, el("span", { className: "file" }, music.name), deleteButton("Really delete?", () => call("DELETE", `/projects/${project.id}/music`)))
+      : el("p", { className: "soft small" }, "Use only music you have the rights to. You can also leave this empty and add music in Instagram when you post."),
+    music ? field("Loudness", "level", el("select", { onchange: (event) => save("/music", { level: event.target.value }).then(draw) },
+      ...["quiet", "normal", "loud"].map((level) => el("option", { value: level, selected: level === music.level }, capital(level))))) : null,
+    el("div", {}, choose, input));
+}
+
 function subtitleFields(reel) {
   const lines = heardLines().filter(({ review, line }) => reel.reviews.some((one) => one.id === review.id) && line.language !== "en");
   if (!lookOf(reel).subtitles) return null;
@@ -914,7 +931,7 @@ function drawReel() {
     subtitleFields(reel),
     field("Background", "background", el("select", { onchange: (event) => saveLook(reel, { background: event.target.value }) },
       ...BACKGROUNDS.map((name) => el("option", { value: name, selected: name === lookOf(reel).background }, capital(name))))));
-  right.append(settings);
+  right.append(settings, musicPanel());
   if (unrecorded) {
     right.prepend(el("p", { className: "note" }, `${many(unrecorded, "line")} changed or not recorded yet. `, el("a", { href: `#/${project.id}/voice` }, "Go to the voices")));
   }

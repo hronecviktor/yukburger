@@ -15,7 +15,7 @@ from typing import IO, Any
 
 from yukburger import duplicates, reel
 from yukburger.openrouter import OpenRouter
-from yukburger.project import Line, Project, Reply, Review, Screenshot, Speaker, Take, Text
+from yukburger.project import Line, Music, Project, Reply, Review, Screenshot, Speaker, Take, Text
 from yukburger.reading import image_type, read_reviews, trim
 from yukburger.script import (
     NARRATOR_VOICE,
@@ -290,6 +290,32 @@ class Studio:
             for (review, speaker, _), text in zip(lines, english, strict=True):
                 self.line(project, review.id, speaker).subtitle = text
 
+    def add_music(self, id: str, name: str, data: bytes) -> None:
+        """Play this file under every reel of the project, instead of any other."""
+        file = self.folder(id) / f"music-{uuid.uuid4().hex[:8]}"
+        file.write_bytes(data)
+        try:
+            seconds, _ = reel.measure(file)
+            if seconds < 1:
+                raise ValueError("This music is shorter than a second.")
+            with self.edit(id) as project:
+                old, project.music = project.music, Music(file=file.name, name=name)
+                if old:
+                    project.music.level = old.level
+        except BaseException as error:
+            file.unlink(missing_ok=True)
+            if isinstance(error, reel.ReelError):
+                raise ValueError("There is no sound in this file that can be read.") from error
+            raise
+        if old:
+            (self.folder(id) / old.file).unlink(missing_ok=True)
+
+    def delete_music(self, id: str) -> None:
+        with self.edit(id) as project:
+            old, project.music = project.music, None
+        if old:
+            (self.folder(id) / old.file).unlink(missing_ok=True)
+
     # A reel is known by the id of its review, or as "all" when it combines them.
 
     @staticmethod
@@ -326,7 +352,8 @@ class Studio:
         folder = self.folder(id)
         timeline = reel.timeline(project, project.look_of(reel_id), folder, self.reel_reviews(project, reel_id))
         lines = [(line["file"], line["start"]) for scene in timeline["scenes"] for line in scene["lines"]]
-        name = f"{reel_id}-{reel.fingerprint({'lines': lines, 'seconds': timeline['seconds']})}.wav"
+        heard = {"lines": lines, "seconds": timeline["seconds"], "music": timeline.get("music")}
+        name = f"{reel_id}-{reel.fingerprint(heard)}.wav"
         mixes = folder / "mix"
         mixes.mkdir(exist_ok=True)
         if not (mixes / name).exists():

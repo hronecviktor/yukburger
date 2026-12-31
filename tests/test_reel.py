@@ -96,6 +96,36 @@ def test_a_reel_can_have_its_own_look(web, recorded, studio, fake):
     assert looks() == [("bun", False), ("bun", False)]
 
 
+def test_music_plays_under_the_voices_until_it_is_deleted(web, recorded, studio, tmp_path):
+    path = f"/api/projects/{recorded}"
+    reel_id = only_reel(studio, recorded)
+
+    def end():
+        """How loud the reel is in dB while nobody speaks any more, just before the music fades."""
+        file = tmp_path / "sound.wav"
+        file.write_bytes(web.get(f"{path}/reels/{reel_id}/sound").content)
+        reel = web.get(f"{path}/reels/{reel_id}").json()
+        assert measure(file)[0] == pytest.approx(reel["seconds"], abs=0.05)
+        measure.cache_clear()
+        after = reel["scenes"][0]["lines"][-1]["end"] + 0.1
+        report = ffmpeg("-ss", str(after), "-t", "0.3", "-i", str(file), "-af", "volumedetect", "-f", "null", "-")
+        return float(re.search(r"mean_volume: (-?[\d.]+) dB", report)[1])
+
+    assert end() < -80
+    assert web.post(f"{path}/music?name=text.mp3", content=b"no music").status_code == 400
+    # Shorter than the reel, so it has to start again.
+    assert web.post(f"{path}/music?name=Elevator.mp3", content=tone(1.2)).json()["music"]["name"] == "Elevator.mp3"
+    normal = end()
+    assert -50 < normal < -25
+    web.patch(f"{path}/music", json={"level": "loud"})
+    assert end() == pytest.approx(normal + 6, abs=0.5)
+    web.post(f"{path}/music?name=Other.mp3", content=tone(2))
+    assert len(list(studio.folder(recorded).glob("music-*"))) == 1
+    web.delete(f"{path}/music")
+    assert end() < -80
+    assert not list(studio.folder(recorded).glob("music-*"))
+
+
 def test_only_other_languages_get_subtitles(web, fake, studio):
     czech = REVIEW | {"text": "Polévka byla studená", "language": "cs"}
     fake.reviews["soup"] = [czech]

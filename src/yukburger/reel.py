@@ -25,6 +25,8 @@ TAIL = 1.3  # after the last word
 SHORTEST = 3.5  # Instagram wants at least 3 seconds
 FPS = 30
 LOUDNESS = -16.0  # LUFS, about what phones play without being turned up
+MUSIC = {"quiet": -26.0, "normal": -20.0, "loud": -14.0}  # dB below the voices
+FADE = 1.5  # seconds at the end of the music
 RENDERER = 2  # raise this when videos come out differently, to mark the old ones as outdated
 
 
@@ -44,7 +46,7 @@ def ffmpeg(*args: str) -> str:
 @cache
 def measure(file: Path) -> tuple[float, float]:
     """The length of a recording in seconds, and what it takes in dB to make it as loud as the others."""
-    report = ffmpeg("-i", str(file), "-af", "ebur128", "-f", "null", "-")
+    report = ffmpeg("-i", str(file), "-vn", "-af", "ebur128", "-f", "null", "-")
     hours, minutes, seconds = re.findall(r"time=(\d+):(\d+):([\d.]+)", report)[-1]
     loudness = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", report)[-1])
     # ffmpeg reports -70 for silence, which no gain would help.
@@ -100,7 +102,11 @@ def timeline(project: Project, look: Look, folder: Path, reviews: list[Review]) 
             }
         )
         clock = end
-    return {"seconds": clock, "look": look.model_dump(exclude={"combined"}), "scenes": scenes}
+    reel = {"seconds": clock, "look": look.model_dump(exclude={"combined"}), "scenes": scenes}
+    if project.music:
+        _, gain = measure(folder / project.music.file)
+        reel["music"] = {"file": project.music.file, "gain": round(gain + MUSIC[project.music.level], 1)}
+    return reel
 
 
 def fingerprint(reel: dict[str, Any]) -> str:
@@ -109,7 +115,7 @@ def fingerprint(reel: dict[str, Any]) -> str:
 
 
 def mix(reel: dict[str, Any], folder: Path, target: Path) -> None:
-    """Put the recordings in their places, equally loud, in one WAV file."""
+    """Put the recordings in their places, equally loud, with the music under them, in one WAV file."""
     lines = [line for scene in reel["scenes"] for line in scene["lines"]]
     # Silence of the whole length comes first, so that the sound is as long as the picture.
     inputs = ["-f", "lavfi", "-t", str(reel["seconds"]), "-i", "anullsrc=r=48000:cl=mono"]
@@ -118,8 +124,14 @@ def mix(reel: dict[str, Any], folder: Path, target: Path) -> None:
         inputs += ["-i", str(folder / line["file"])]
         delay = round(line["start"] * 1000)
         filters.append(f"[{number}:a]aresample=48000,volume={line['gain']}dB,adelay={delay}:all=1[a{number}]")
-    every = "[0:a]" + "".join(f"[a{number}]" for number in range(1, len(lines) + 1))
-    filters.append(f"{every}amix=inputs={len(lines) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[mixed]")
+    if music := reel.get("music"):
+        inputs += ["-stream_loop", "-1", "-i", str(folder / music["file"])]
+        end = f"atrim=end={reel['seconds']},afade=t=out:st={reel['seconds'] - FADE}:d={FADE}"
+        filters.append(f"[{len(lines) + 1}:a]aresample=48000,volume={music['gain']}dB,{end}[a{len(lines) + 1}]")
+    every = "[0:a]" + "".join(f"[a{number}]" for number in range(1, len(filters) + 1))
+    filters.append(
+        f"{every}amix=inputs={len(filters) + 1}:duration=first:normalize=0,alimiter=limit=0.84:level=0[mixed]"
+    )
     ffmpeg("-y", *inputs, "-filter_complex", ";".join(filters), "-map", "[mixed]", "-c:a", "pcm_s16le", str(target))
 
 

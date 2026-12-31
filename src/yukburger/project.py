@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 Sentiment = Literal["positive", "mixed", "neutral", "negative"]
 Speaker = Literal["narrator", "reviewer", "owner"]
+Level = Literal["quiet", "normal", "loud"]
 Background = Literal["mustard", "ketchup", "pickle", "onion", "bun"]
 
 
@@ -124,11 +125,20 @@ class Look(BaseModel):
     background: Background = "mustard"
 
 
+class Music(BaseModel):
+    """What plays under the voices."""
+
+    file: str
+    name: str  # of the file as it was uploaded
+    level: Level = "normal"
+
+
 class Project(BaseModel):
     name: str
     narrator: bool = False
     look: Look = Field(default_factory=Look)
     looks: dict[str, Look] = Field(default_factory=dict)  # of the reels that have their own, by their id
+    music: Music | None = None
     captions: dict[str, str] = Field(default_factory=dict)  # the text to post with each reel, by its id
     screenshots: list[Screenshot] = Field(default_factory=list)
     reviews: list[Review] = Field(default_factory=list)

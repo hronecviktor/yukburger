@@ -12,13 +12,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from yukburger import login
 from yukburger.openrouter import OpenRouterError
-from yukburger.project import Background, Line, Project, Sentiment, Speaker, Text
+from yukburger.project import Background, Level, Line, Project, Sentiment, Speaker, Text
 from yukburger.reel import ReelError
 from yukburger.script import VOICES, only_directed
 from yukburger.studio import Studio, outdated
 
 STATIC = Path(__file__).parent / "static"
-LARGEST_IMAGE = 10 * 1024 * 1024
+MB = 1024 * 1024
 
 
 class Edit(BaseModel):
@@ -64,6 +64,15 @@ class LookEdit(Edit):
     captions: bool = False
     subtitles: bool = False
     background: Background = "mustard"
+
+
+async def upload(request: Request, largest: int) -> bytes:
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > largest * MB:
+            raise ValueError(f"The file is larger than {largest} MB.")
+    return bytes(data)
 
 
 def show_line(line: Line) -> dict[str, Any]:
@@ -171,12 +180,25 @@ def create_app(studio: Studio, password: str | None = None) -> FastAPI:
 
     @app.post("/api/projects/{id}/screenshots")
     async def add_screenshot(id: str, request: Request) -> dict:
-        data = bytearray()
-        async for chunk in request.stream():
-            data += chunk
-            if len(data) > LARGEST_IMAGE:
-                raise ValueError("The screenshot is larger than 10 MB.")
-        await run_in_threadpool(studio.add_screenshot, id, bytes(data))
+        await run_in_threadpool(studio.add_screenshot, id, await upload(request, 10))
+        return show(id, studio.load(id))
+
+    @app.post("/api/projects/{id}/music")
+    async def add_music(id: str, name: str, request: Request) -> dict:
+        await run_in_threadpool(studio.add_music, id, name, await upload(request, 50))
+        return show(id, studio.load(id))
+
+    @app.patch("/api/projects/{id}/music")
+    def edit_music(id: str, level: Annotated[Level, Body(embed=True)]) -> dict:
+        with studio.edit(id) as project:
+            if project.music is None:
+                raise LookupError("This project has no music.")
+            project.music.level = level
+        return show(id, studio.load(id))
+
+    @app.delete("/api/projects/{id}/music")
+    def delete_music(id: str) -> dict:
+        studio.delete_music(id)
         return show(id, studio.load(id))
 
     @app.get("/api/projects/{id}/screenshots/{file}")
